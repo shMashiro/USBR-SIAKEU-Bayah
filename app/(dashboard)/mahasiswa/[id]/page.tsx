@@ -1,0 +1,515 @@
+'use client';
+
+import React, { useState, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
+import Link from 'next/link';
+import {
+  ArrowLeft,
+  Pencil,
+  Trash2,
+  User,
+  GraduationCap,
+  Calendar,
+  Hash,
+  BookOpen,
+  ArrowRightLeft,
+  Receipt,
+  CreditCard,
+  ExternalLink,
+} from 'lucide-react';
+import { Timestamp } from 'firebase/firestore';
+import { useAuth } from '@/lib/hooks/useAuth';
+import { safeToDate } from '@/lib/utils/date';
+import {
+  getMahasiswaById,
+  deleteMahasiswa,
+} from '@/lib/firebase/services/mahasiswa';
+import {
+  getTagihanByMahasiswa,
+  getPembayaranList,
+} from '@/lib/firebase/services/pembayaran';
+import { getActiveSemester, getSemesterList } from '@/lib/firebase/services/semester';
+import { filterVisibleTagihan } from '@/lib/utils/tagihan';
+import StatusBadge from '@/components/ui/StatusBadge';
+import { SkeletonCard, SkeletonTable } from '@/components/ui/LoadingSkeleton';
+import ConfirmDialog from '@/components/ui/ConfirmDialog';
+import { formatRupiah } from '@/lib/utils/currency';
+import type { Mahasiswa, Tagihan, Pembayaran, Semester } from '@/types';
+
+/* ------------------------------------------------------------------ */
+/*  Helpers                                                            */
+/* ------------------------------------------------------------------ */
+
+function formatDate(ts: any): string {
+  const d = safeToDate(ts);
+  if (!d) return '—';
+  return d.toLocaleDateString('id-ID', {
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric',
+  });
+}
+
+function formatDateShort(ts: any): string {
+  const d = safeToDate(ts);
+  if (!d) return '—';
+  return d.toLocaleDateString('id-ID', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  });
+}
+
+function getTagihanBorderColor(status: string): string {
+  switch (status) {
+    case 'lunas':
+      return 'border-l-4 border-l-green-400';
+    case 'cicilan':
+      return 'border-l-4 border-l-amber-400';
+    case 'belum_bayar':
+      return 'border-l-4 border-l-red-400';
+    default:
+      return '';
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Page component                                                     */
+/* ------------------------------------------------------------------ */
+
+export default function MahasiswaDetailPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id } = React.use(params);
+  const router = useRouter();
+  const { user } = useAuth();
+
+  /* ---- State ---- */
+  const [mahasiswa, setMahasiswa] = useState<Mahasiswa | null>(null);
+  const [tagihanList, setTagihanList] = useState<Tagihan[]>([]);
+  const [pembayaranList, setPembayaranList] = useState<Pembayaran[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  /* ---- Fetch data ---- */
+  useEffect(() => {
+    async function fetchData() {
+      setLoading(true);
+      try {
+        const [mhs, allTagihan, pembayaran, activeSemester, semesterList] = await Promise.all([
+          getMahasiswaById(id),
+          getTagihanByMahasiswa(id),
+          getPembayaranList({ mahasiswaId: id }),
+          getActiveSemester(),
+          getSemesterList(),
+        ]);
+        setMahasiswa(mhs);
+        // Filter tagihan: only show those for semesters up to the active one
+        const visibleTagihan = filterVisibleTagihan(
+          allTagihan,
+          activeSemester?.id || null,
+          semesterList
+        );
+        setTagihanList(visibleTagihan);
+        setPembayaranList(pembayaran);
+      } catch (err) {
+        console.error('Error fetching mahasiswa detail:', err);
+      } finally {
+        setLoading(false);
+      }
+    }
+    if (id) fetchData();
+  }, [id]);
+
+  /* ---- Delete handler ---- */
+  async function handleDelete() {
+    setDeleting(true);
+    try {
+      await deleteMahasiswa(id);
+      router.push('/mahasiswa');
+    } catch (err) {
+      console.error('Error deleting mahasiswa:', err);
+      setDeleting(false);
+    }
+  }
+
+  /* ---- Loading state ---- */
+  if (loading) {
+    return (
+      <div className="space-y-6">
+        <div className="h-4 w-48 rounded bg-gray-200 animate-pulse" />
+        <SkeletonCard rows={5} />
+        <SkeletonTable rows={4} columns={6} />
+        <SkeletonTable rows={3} columns={4} />
+      </div>
+    );
+  }
+
+  /* ---- Not found ---- */
+  if (!mahasiswa) {
+    return (
+      <div className="space-y-6">
+        <Link
+          href="/mahasiswa"
+          className="inline-flex items-center gap-2 text-sm text-muted hover:text-gray-900 transition-colors"
+        >
+          <ArrowLeft size={16} />
+          Kembali ke Data Mahasiswa
+        </Link>
+        <div className="rounded-xl bg-white p-12 shadow-sm ring-1 ring-gray-100 text-center">
+          <div className="flex h-16 w-16 items-center justify-center rounded-full bg-red-50 mx-auto mb-4">
+            <User size={28} className="text-red-400" />
+          </div>
+          <h2 className="text-lg font-semibold text-gray-900 mb-1">
+            Data Mahasiswa Tidak Ditemukan
+          </h2>
+          <p className="text-sm text-muted">
+            Mahasiswa dengan ID ini tidak ada atau sudah dihapus.
+          </p>
+          <Link
+            href="/mahasiswa"
+            className="inline-flex items-center gap-2 mt-4 text-sm font-medium text-primary hover:underline"
+          >
+            <ArrowLeft size={14} />
+            Kembali ke daftar mahasiswa
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  /* ---- Computed values ---- */
+  const totalTagihan = tagihanList.reduce((sum, t) => sum + t.nominal, 0);
+  const totalDibayar = tagihanList.reduce((sum, t) => sum + t.totalDibayar, 0);
+  const totalSisa = totalTagihan - totalDibayar;
+
+  return (
+    <div className="space-y-6">
+      {/* ---- Back button ---- */}
+      <Link
+        href="/mahasiswa"
+        className="inline-flex items-center gap-2 text-sm text-muted hover:text-gray-900 transition-colors"
+      >
+        <ArrowLeft size={16} />
+        Kembali ke Data Mahasiswa
+      </Link>
+
+      {/* ================================================================ */}
+      {/*  Profile card                                                     */}
+      {/* ================================================================ */}
+      <div className="rounded-xl bg-white shadow-sm ring-1 ring-gray-100 overflow-hidden">
+        {/* Gradient accent bar */}
+        <div className="h-2 bg-gradient-to-r from-[#1e3a5f] to-[#2d5a8e]" />
+
+        <div className="p-6 md:p-8">
+          {/* Header */}
+          <div className="flex flex-col gap-6 sm:flex-row sm:items-start sm:justify-between">
+            <div className="flex items-start gap-4">
+              {/* Avatar */}
+              <div className="flex h-16 w-16 items-center justify-center rounded-xl bg-[#1e3a5f]/10 shrink-0">
+                <User size={28} className="text-[#1e3a5f]" />
+              </div>
+              <div>
+                <h1 className="text-xl font-bold text-gray-900">
+                  {mahasiswa.nama}
+                </h1>
+                <p className="text-sm text-muted font-mono mt-0.5">
+                  {mahasiswa.nim}
+                </p>
+                <div className="mt-2">
+                  <StatusBadge status={mahasiswa.statusMahasiswa} />
+                </div>
+              </div>
+            </div>
+
+            {/* Action buttons */}
+            <div className="flex items-center gap-2">
+              <Link
+                href={`/mahasiswa/${id}/edit`}
+                className="
+                  inline-flex items-center gap-2 rounded-lg border border-gray-300
+                  px-4 py-2 text-sm font-medium text-gray-700
+                  hover:bg-gray-50 transition-colors
+                "
+              >
+                <Pencil size={15} />
+                Edit
+              </Link>
+              <button
+                onClick={() => setDeleteDialogOpen(true)}
+                className="
+                  inline-flex items-center gap-2 rounded-lg
+                  bg-red-50 px-4 py-2 text-sm font-medium text-red-600
+                  hover:bg-red-100 transition-colors
+                "
+              >
+                <Trash2 size={15} />
+                Hapus
+              </button>
+            </div>
+          </div>
+
+          {/* Info grid */}
+          <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="flex items-start gap-3 rounded-lg bg-gray-50 p-3.5">
+              <BookOpen size={18} className="text-muted mt-0.5 shrink-0" />
+              <div>
+                <p className="text-xs text-muted">Program Studi</p>
+                <p className="text-sm font-medium text-gray-900 mt-0.5">
+                  {mahasiswa.prodi}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-start gap-3 rounded-lg bg-gray-50 p-3.5">
+              <GraduationCap size={18} className="text-muted mt-0.5 shrink-0" />
+              <div>
+                <p className="text-xs text-muted">Angkatan</p>
+                <p className="text-sm font-medium text-gray-900 mt-0.5">
+                  {mahasiswa.angkatanId}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-start gap-3 rounded-lg bg-gray-50 p-3.5">
+              <Hash size={18} className="text-muted mt-0.5 shrink-0" />
+              <div>
+                <p className="text-xs text-muted">Status</p>
+                <div className="mt-1">
+                  <StatusBadge status={mahasiswa.statusMahasiswa} />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-start gap-3 rounded-lg bg-gray-50 p-3.5">
+              <Calendar size={18} className="text-muted mt-0.5 shrink-0" />
+              <div>
+                <p className="text-xs text-muted">Tanggal Daftar</p>
+                <p className="text-sm font-medium text-gray-900 mt-0.5">
+                  {mahasiswa.createdAt ? formatDate(mahasiswa.createdAt) : '—'}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Konversi info (if pindahan) */}
+          {mahasiswa.isPindahan && (
+            <div className="mt-4 rounded-lg bg-purple-50 border border-purple-100 p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <ArrowRightLeft size={16} className="text-purple-600" />
+                <h3 className="text-sm font-semibold text-purple-900">
+                  Informasi Konversi (Mahasiswa Pindahan)
+                </h3>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <p className="text-xs text-purple-600">Total SKS Konversi</p>
+                  <p className="text-lg font-bold text-purple-900">
+                    {mahasiswa.konversiTotal ?? 0} SKS
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-purple-600">SKS Dibayar</p>
+                  <p className="text-lg font-bold text-purple-900">
+                    {mahasiswa.konversiDibayar ?? 0} SKS
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Summary cards */}
+          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="rounded-lg bg-blue-50 border border-blue-100 p-3.5 text-center">
+              <p className="text-xs text-blue-600">Total Tagihan</p>
+              <p className="text-base font-bold text-blue-900 mt-0.5">
+                {formatRupiah(totalTagihan)}
+              </p>
+            </div>
+            <div className="rounded-lg bg-green-50 border border-green-100 p-3.5 text-center">
+              <p className="text-xs text-green-600">Total Dibayar</p>
+              <p className="text-base font-bold text-green-900 mt-0.5">
+                {formatRupiah(totalDibayar)}
+              </p>
+            </div>
+            <div className="rounded-lg bg-red-50 border border-red-100 p-3.5 text-center">
+              <p className="text-xs text-red-600">Sisa Tunggakan</p>
+              <p className="text-base font-bold text-red-900 mt-0.5">
+                {formatRupiah(totalSisa)}
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* ================================================================ */}
+      {/*  Tagihan Section                                                  */}
+      {/* ================================================================ */}
+      <div className="rounded-xl bg-white shadow-sm ring-1 ring-gray-100 overflow-hidden">
+        <div className="flex items-center gap-2 border-b border-gray-100 px-6 py-4">
+          <Receipt size={18} className="text-muted" />
+          <h2 className="text-base font-semibold text-gray-900">
+            Tagihan Mahasiswa
+          </h2>
+          <span className="ml-auto text-xs text-muted">
+            {tagihanList.length} tagihan
+          </span>
+        </div>
+
+        {tagihanList.length === 0 ? (
+          <div className="flex flex-col items-center justify-center py-10 text-center">
+            <Receipt size={32} className="text-gray-200 mb-2" />
+            <p className="text-sm text-muted">Belum ada tagihan</p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[700px]">
+              <thead>
+                <tr className="border-b border-gray-100 bg-gray-50/80">
+                  <th className="px-5 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                    Jenis
+                  </th>
+                  <th className="px-5 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                    Label
+                  </th>
+                  <th className="px-5 py-3 text-right text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                    Nominal
+                  </th>
+                  <th className="px-5 py-3 text-right text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                    Dibayar
+                  </th>
+                  <th className="px-5 py-3 text-right text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                    Sisa
+                  </th>
+                  <th className="px-5 py-3 text-center text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                    Status
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {tagihanList.map((tagihan) => {
+                  const sisa = tagihan.nominal - tagihan.totalDibayar;
+                  return (
+                    <tr
+                      key={tagihan.id}
+                      className={`
+                        border-b border-gray-50 last:border-0
+                        hover:bg-gray-50/50 transition-colors
+                        ${getTagihanBorderColor(tagihan.status)}
+                      `}
+                    >
+                      <td className="px-5 py-3.5 text-sm font-medium text-gray-900 whitespace-nowrap">
+                        {tagihan.jenisPembayaran}
+                      </td>
+                      <td className="px-5 py-3.5 text-sm text-gray-600">
+                        {tagihan.label}
+                      </td>
+                      <td className="px-5 py-3.5 text-sm text-gray-900 text-right font-mono whitespace-nowrap">
+                        {formatRupiah(tagihan.nominal)}
+                      </td>
+                      <td className="px-5 py-3.5 text-sm text-green-700 text-right font-mono whitespace-nowrap">
+                        {formatRupiah(tagihan.totalDibayar)}
+                      </td>
+                      <td className="px-5 py-3.5 text-sm text-red-700 text-right font-mono whitespace-nowrap">
+                        {formatRupiah(sisa)}
+                      </td>
+                      <td className="px-5 py-3.5 text-center">
+                        <StatusBadge
+                          status={tagihan.status}
+                          cicilanKe={tagihan.cicilanKe}
+                          maxCicilan={tagihan.maxCicilan}
+                        />
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* ================================================================ */}
+      {/*  Riwayat Pembayaran Section                                       */}
+      {/* ================================================================ */}
+      <div className="rounded-xl bg-white shadow-sm ring-1 ring-gray-100 overflow-hidden">
+        <div className="flex items-center gap-2 border-b border-gray-100 px-6 py-4">
+          <CreditCard size={18} className="text-muted" />
+          <h2 className="text-base font-semibold text-gray-900">
+            Riwayat Pembayaran
+          </h2>
+          <span className="ml-auto text-xs text-muted">
+            {pembayaranList.length} transaksi
+          </span>
+        </div>
+
+        {pembayaranList.length === 0 ? (
+          <div className="flex flex-col items-center justify-center py-10 text-center">
+            <CreditCard size={32} className="text-gray-200 mb-2" />
+            <p className="text-sm text-muted">Belum ada pembayaran</p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[550px]">
+              <thead>
+                <tr className="border-b border-gray-100 bg-gray-50/80">
+                  <th className="px-5 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                    Nota ID
+                  </th>
+                  <th className="px-5 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                    Tanggal
+                  </th>
+                  <th className="px-5 py-3 text-right text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                    Total
+                  </th>
+                  <th className="px-5 py-3 text-center text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                    Status
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {pembayaranList.map((p) => (
+                  <tr
+                    key={p.id}
+                    className="border-b border-gray-50 last:border-0 hover:bg-gray-50/50 transition-colors"
+                  >
+                    <td className="px-5 py-3.5">
+                      <span className="text-sm font-mono text-gray-900">
+                        {p.notaId}
+                      </span>
+                    </td>
+                    <td className="px-5 py-3.5 text-sm text-gray-600 whitespace-nowrap">
+                      {p.tanggalInput ? formatDateShort(p.tanggalInput) : '—'}
+                    </td>
+                    <td className="px-5 py-3.5 text-sm font-mono text-gray-900 text-right whitespace-nowrap">
+                      {formatRupiah(p.totalNominal)}
+                    </td>
+                    <td className="px-5 py-3.5 text-center">
+                      <StatusBadge status={p.status} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* ---- Delete confirmation dialog ---- */}
+      <ConfirmDialog
+        open={deleteDialogOpen}
+        onClose={() => setDeleteDialogOpen(false)}
+        onConfirm={handleDelete}
+        variant="danger"
+        title="Hapus Mahasiswa"
+        message={`Apakah Anda yakin ingin menghapus data mahasiswa "${mahasiswa.nama}"? Tindakan ini tidak dapat dibatalkan.`}
+        confirmText="Ya, Hapus"
+        cancelText="Batal"
+        loading={deleting}
+      />
+    </div>
+  );
+}
