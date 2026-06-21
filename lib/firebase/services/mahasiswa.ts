@@ -157,7 +157,8 @@ export async function createMahasiswa(data: MahasiswaFormData): Promise<string> 
 
       // KNV fee for transfer student
       if (data.isPindahan && data.konversiTotal && data.konversiTotal > 0) {
-        const nominalKnv = angkatan.biaya.spp_per_sks * data.konversiTotal;
+        const sppPerSks = angkatan.biaya.spp_per_jurusan?.[data.prodi] ?? 0;
+        const nominalKnv = sppPerSks > 0 ? Math.round(sppPerSks / 20) * data.konversiTotal : 0;
         if (nominalKnv > 0) {
           tagihanList.push({
             mahasiswaId: mhsId,
@@ -191,16 +192,15 @@ export async function createMahasiswa(data: MahasiswaFormData): Promise<string> 
           });
         }
 
-        const SKS_DEFAULT = 20;
-        const nominalSpp = angkatan.biaya.spp_per_sks * SKS_DEFAULT;
+        const nominalSpp = angkatan.biaya.spp_per_jurusan?.[data.prodi] ?? 0;
         if (nominalSpp > 0) {
           tagihanList.push({
             mahasiswaId: mhsId,
             semesterId: activeSem.id,
             jenisPembayaran: 'SPP',
-            label: `SPP - ${activeSem.label} (${SKS_DEFAULT} SKS)`,
+            label: `SPP - ${activeSem.label}`,
             nominal: nominalSpp,
-            sksJumlah: SKS_DEFAULT,
+            sksJumlah: null,
             status: 'belum_bayar',
             totalDibayar: 0,
             cicilanKe: 0,

@@ -18,6 +18,7 @@ const PATH_LABELS: Record<string, string> = {
   '/pembayaran': 'Pembayaran',
   '/pembayaran/input': 'Input Pembayaran',
   '/tunggakan': 'Tunggakan',
+  '/acc-kemahasiswaan': 'ACC Kemahasiswaan',
   '/laporan': 'Laporan',
   '/pengaturan': 'Pengaturan',
   '/pengaturan/angkatan': 'Angkatan',
@@ -125,6 +126,8 @@ function AvatarDropdown() {
         .toUpperCase()
     : 'AD';
 
+  const avatarUrl = adminData?.photoURL ?? user?.photoURL ?? null;
+
   return (
     <div ref={containerRef} className="relative">
       <button
@@ -137,10 +140,10 @@ function AvatarDropdown() {
         aria-expanded={open}
         aria-label="Menu pengguna"
       >
-        {user?.photoURL ? (
+        {avatarUrl ? (
           <img
-            src={user.photoURL}
-            alt={user.displayName ?? 'Avatar'}
+            src={avatarUrl}
+            alt={user?.displayName ?? 'Avatar'}
             className="h-8 w-8 rounded-full object-cover"
             referrerPolicy="no-referrer"
           />

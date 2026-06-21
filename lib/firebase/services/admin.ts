@@ -57,3 +57,10 @@ export async function reactivateAdmin(uid: string): Promise<void> {
     status: 'active',
   });
 }
+
+export async function updateAdminProfile(
+  uid: string,
+  data: { nama?: string; photoURL?: string | null }
+): Promise<void> {
+  await updateDoc(doc(db, COLLECTION, uid), data);
+}

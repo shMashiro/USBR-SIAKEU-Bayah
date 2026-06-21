@@ -62,6 +62,7 @@ export interface Admin {
   nama: string;
   email: string;
   status: AdminStatus;
+  photoURL?: string | null;    // Firebase Storage URL for profile photo
   qrCodeUrl: string | null;    // Firebase Storage URL for signature QR
   notifikasiSettings: {
     waitingList: boolean;
@@ -78,7 +79,7 @@ export interface BiayaAngkatan {
   pkkmb: number;
   dsp: number;
   reg_kms: number;              // Registrasi & Kemahasiswaan, fixed per semester
-  spp_per_sks: number;          // default 50000
+  spp_per_jurusan: Record<string, number>;  // map nama prodi → nominal SPP flat
   bkm: number;
   pplk: number;
   sk_bim: number;
@@ -311,3 +312,24 @@ export const PER_SEMESTER_TYPES: PaymentType[] = [
   PaymentType.REG,
   PaymentType.SPP,
 ];
+
+// ============================================================
+// ACC Kemahasiswaan Types
+// ============================================================
+
+export type AccKemahasiswaanStatus = 'menunggu' | 'disetujui';
+
+export interface AccKemahasiswaan {
+  id: string;
+  mahasiswaId: string;
+  mahasiswaNama: string;
+  mahasiswaNIM: string;
+  semesterId: string;
+  semesterLabel: string;
+  tagihanId: string;
+  pembayaranId: string;
+  status: AccKemahasiswaanStatus;
+  createdAt: Timestamp;
+  disetujuiPada: Timestamp | null;
+  disetujuiOleh: string | null;
+}

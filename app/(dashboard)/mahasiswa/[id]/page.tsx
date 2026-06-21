@@ -73,6 +73,12 @@ function getTagihanBorderColor(status: string): string {
   }
 }
 
+import dynamic from 'next/dynamic';
+
+const PrintTunggakanButton = dynamic(() => import('./PrintTunggakanButton'), {
+  ssr: false,
+});
+
 /* ------------------------------------------------------------------ */
 /*  Page component                                                     */
 /* ------------------------------------------------------------------ */
@@ -354,6 +360,9 @@ export default function MahasiswaDetailPage({
           <h2 className="text-base font-semibold text-gray-900">
             Tagihan Mahasiswa
           </h2>
+          {tagihanList.length > 0 && (
+            <PrintTunggakanButton mahasiswa={mahasiswa} tagihanList={tagihanList} />
+          )}
           <span className="ml-auto text-xs text-muted">
             {tagihanList.length} tagihan
           </span>

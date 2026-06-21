@@ -237,10 +237,8 @@ export default function DashboardPage() {
                     dataKey="value"
                     nameKey="name"
                     cx="50%"
-                    cy="50%"
-                    outerRadius={75}
-                    label={({ name, percent }) => `${name} ${((percent || 0) * 100).toFixed(0)}%`}
-                    labelLine={false}
+                    cy="45%"
+                    outerRadius={65}
                   >
                     {stats.tunggakanPerJenis.map((entry, index) => (
                       <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
@@ -249,6 +247,14 @@ export default function DashboardPage() {
                   <Tooltip
                     formatter={(val: any) => [formatRupiah(Number(val || 0)), 'Total Tunggakan']}
                     contentStyle={{ borderRadius: '8px', border: '1px solid #e5e7eb', fontSize: '12px' }}
+                  />
+                  <Legend
+                    layout="horizontal"
+                    verticalAlign="bottom"
+                    align="center"
+                    iconType="circle"
+                    iconSize={8}
+                    wrapperStyle={{ fontSize: '10px', lineHeight: '16px' }}
                   />
                 </PieChart>
               </ResponsiveContainer>

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Shield,
   UserCheck,
@@ -8,8 +8,13 @@ import {
   UserPlus,
   Mail,
   Users,
+  Camera,
+  Save,
+  X,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { storage } from '@/lib/firebase/client';
 
 import { useAuth } from '@/lib/hooks/useAuth';
 import { SkeletonCard } from '@/components/ui/LoadingSkeleton';
@@ -20,6 +25,7 @@ import {
   approveAdmin,
   deactivateAdmin,
   reactivateAdmin,
+  updateAdminProfile,
 } from '@/lib/firebase/services/admin';
 import type { Admin } from '@/types';
 
@@ -209,6 +215,193 @@ function AdminCard({
 }
 
 /* ------------------------------------------------------------------ */
+/*  Edit Profil Card                                                   */
+/* ------------------------------------------------------------------ */
+
+function EditProfilCard() {
+  const { user, adminData } = useAuth();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const [editNama, setEditNama] = useState('');
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  // Populate fields from adminData (real-time via onSnapshot)
+  useEffect(() => {
+    if (adminData) {
+      setEditNama(adminData.nama || '');
+    }
+  }, [adminData]);
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    // Validate type
+    if (!file.type.startsWith('image/')) {
+      toast.error('File harus berupa gambar (JPG, PNG, dll)');
+      return;
+    }
+
+    // Validate size (~2MB)
+    if (file.size > 2 * 1024 * 1024) {
+      toast.error('Ukuran file maksimal 2MB');
+      return;
+    }
+
+    setSelectedFile(file);
+    setPreviewUrl(URL.createObjectURL(file));
+  };
+
+  const handleClearPhoto = () => {
+    setSelectedFile(null);
+    setPreviewUrl(null);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const handleSave = async () => {
+    if (!user || !adminData) return;
+    if (!editNama.trim()) {
+      toast.error('Nama tidak boleh kosong');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      let photoURL: string | null | undefined;
+
+      // Upload photo if a new file was selected
+      if (selectedFile) {
+        const storageRef = ref(storage, `admin-photos/${user.uid}`);
+        await uploadBytes(storageRef, selectedFile);
+        photoURL = await getDownloadURL(storageRef);
+      }
+
+      const updateData: { nama?: string; photoURL?: string | null } = {
+        nama: editNama.trim(),
+      };
+      if (photoURL !== undefined) {
+        updateData.photoURL = photoURL;
+      }
+
+      await updateAdminProfile(user.uid, updateData);
+      toast.success('Profil berhasil diperbarui');
+
+      // Cleanup preview
+      setSelectedFile(null);
+      setPreviewUrl(null);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    } catch (err) {
+      console.error('Error updating profile:', err);
+      toast.error('Gagal memperbarui profil');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const currentPhotoURL = previewUrl || adminData?.photoURL || user?.photoURL || null;
+
+  return (
+    <div className="rounded-xl bg-white shadow-sm ring-1 ring-gray-100 p-6">
+      <h2 className="text-lg font-semibold text-gray-900 mb-4 flex items-center gap-2">
+        <Camera size={18} className="text-muted" />
+        Edit Profil Saya
+      </h2>
+
+      <div className="flex flex-col sm:flex-row gap-6">
+        {/* Photo preview & upload */}
+        <div className="flex flex-col items-center gap-3">
+          <div className="relative">
+            <AdminAvatar
+              photoURL={currentPhotoURL}
+              name={editNama || 'Admin'}
+              size="lg"
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="
+                absolute -bottom-1 -right-1 flex h-8 w-8 items-center justify-center
+                rounded-full bg-[#1e3a5f] text-white shadow-md
+                hover:bg-[#162d4a] transition-colors
+              "
+              title="Ganti foto"
+            >
+              <Camera size={14} />
+            </button>
+          </div>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            onChange={handleFileChange}
+            className="hidden"
+          />
+          {selectedFile && (
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-muted truncate max-w-[120px]">
+                {selectedFile.name}
+              </span>
+              <button
+                onClick={handleClearPhoto}
+                className="text-gray-400 hover:text-red-500 transition-colors"
+                title="Hapus foto baru"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          )}
+          <p className="text-[10px] text-muted text-center">
+            JPG/PNG, maks 2MB
+          </p>
+        </div>
+
+        {/* Name input & save */}
+        <div className="flex-1 space-y-4">
+          <div>
+            <label htmlFor="edit-nama" className="block text-xs font-medium text-gray-700 mb-1.5">
+              Nama <span className="text-red-500">*</span>
+            </label>
+            <input
+              id="edit-nama"
+              type="text"
+              value={editNama}
+              onChange={(e) => setEditNama(e.target.value)}
+              className="
+                w-full rounded-lg border border-gray-300 px-3 py-2 text-sm
+                focus:border-[#1e3a5f] focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]/20
+                transition-colors
+              "
+              placeholder="Nama lengkap"
+              required
+            />
+          </div>
+
+          <button
+            onClick={handleSave}
+            disabled={saving || !editNama.trim()}
+            className="
+              inline-flex items-center gap-2 rounded-lg bg-[#1e3a5f] px-5 py-2.5
+              text-sm font-medium text-white shadow-sm
+              hover:bg-[#162d4a] active:scale-[0.98]
+              transition-all disabled:opacity-50 disabled:cursor-not-allowed
+            "
+          >
+            {saving ? (
+              <div className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
+            ) : (
+              <Save size={15} />
+            )}
+            {saving ? 'Menyimpan...' : 'Simpan Profil'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
 /*  Page component                                                    */
 /* ------------------------------------------------------------------ */
 
@@ -302,6 +495,9 @@ export default function ProfilPage() {
         </p>
       </div>
 
+      {/* Edit Profil Saya */}
+      <EditProfilCard />
+
       {/* Current admin profile */}
       <div className="rounded-xl bg-white shadow-sm ring-1 ring-gray-100 overflow-hidden">
         <div className="bg-gradient-to-r from-[#1e3a5f] to-[#2d5a8e] px-6 py-8">
@@ -310,7 +506,7 @@ export default function ProfilPage() {
               <div className="h-20 w-20 rounded-full bg-white/20 animate-pulse" />
             ) : (
               <AdminAvatar
-                photoURL={user?.photoURL}
+                photoURL={adminData?.photoURL ?? user?.photoURL}
                 name={adminData?.nama || 'Admin'}
                 size="lg"
               />

@@ -23,6 +23,8 @@ import type {
   PaymentWizardData,
 } from '@/types';
 import { generateNotaId } from '@/lib/utils/notaId';
+import { getActiveSemester } from './semester';
+import { createNotification } from './notifikasi';
 
 const PEMBAYARAN_COL = 'pembayaran';
 const TAGIHAN_COL = 'tagihan';
@@ -205,6 +207,12 @@ export async function createPembayaran(
     createdAt: serverTimestamp(),
   });
 
+  // Get active semester once for ACC Kemahasiswaan check
+  const activeSemester = await getActiveSemester();
+
+  // Track if we need to send ACC notification
+  let accCreatedForSemesterLabel: string | null = null;
+
   // Update each tagihan
   for (const sel of wizardData.selectedTagihan) {
     const tagihanRef = doc(db, TAGIHAN_COL, sel.tagihanId);
@@ -221,10 +229,60 @@ export async function createPembayaran(
         cicilanKe: newCicilan,
         updatedAt: serverTimestamp(),
       });
+
+      // ACC Kemahasiswaan: auto-create when REG becomes lunas for active semester
+      if (
+        tData.jenisPembayaran === 'REG' &&
+        newStatus === 'lunas' &&
+        activeSemester &&
+        tData.semesterId === activeSemester.id
+      ) {
+        // Check for existing entry to avoid duplicates
+        const existingQuery = query(
+          collection(db, 'acc_kemahasiswaan'),
+          where('mahasiswaId', '==', wizardData.mahasiswaId),
+          where('semesterId', '==', activeSemester.id)
+        );
+        const existingSnap = await getDocs(existingQuery);
+
+        if (existingSnap.empty) {
+          const accRef = doc(collection(db, 'acc_kemahasiswaan'));
+          batch.set(accRef, {
+            mahasiswaId: wizardData.mahasiswaId,
+            mahasiswaNama: mahasiswaData.nama,
+            mahasiswaNIM: mahasiswaData.nim,
+            semesterId: activeSemester.id,
+            semesterLabel: activeSemester.label,
+            tagihanId: sel.tagihanId,
+            pembayaranId: pembayaranRef.id,
+            status: 'menunggu',
+            createdAt: serverTimestamp(),
+            disetujuiPada: null,
+            disetujuiOleh: null,
+          });
+          accCreatedForSemesterLabel = activeSemester.label;
+        }
+      }
     }
   }
 
   await batch.commit();
+
+  // Send notification for ACC Kemahasiswaan (non-blocking)
+  if (accCreatedForSemesterLabel) {
+    try {
+      await createNotification(
+        'all',
+        'ACC Kemahasiswaan Baru',
+        `${mahasiswaData.nama} (${mahasiswaData.nim}) menunggu approval SIAKAD untuk ${accCreatedForSemesterLabel}`,
+        'pembayaran_baru',
+        '/acc-kemahasiswaan'
+      );
+    } catch (notifErr) {
+      console.error('Failed to send ACC notification:', notifErr);
+    }
+  }
+
   return pembayaranRef.id;
 }
 

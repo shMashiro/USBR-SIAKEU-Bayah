@@ -11,6 +11,7 @@ import { db } from '@/lib/firebase/client';
 import { getActiveSemester, getSemesterList } from './semester';
 import { countMahasiswaAktif } from './mahasiswa';
 import type { Pembayaran, Tagihan } from '@/types';
+import { PaymentTypeLabels } from '@/types';
 import { safeToDate } from '@/lib/utils/date';
 import { filterVisibleTagihan } from '@/lib/utils/tagihan';
 
@@ -54,9 +55,10 @@ export async function getDashboardStats(): Promise<DashboardStats> {
     if (data.status !== 'lunas') {
       totalTunggakan += sisa;
       
-      // Group by payment type (SPP, DSP, etc.)
+      // Group by payment type with human-readable label
       const jenis = data.jenisPembayaran || 'Lainnya';
-      tunggakanMap[jenis] = (tunggakanMap[jenis] || 0) + sisa;
+      const label = (PaymentTypeLabels as Record<string, string>)[jenis] ?? jenis;
+      tunggakanMap[label] = (tunggakanMap[label] || 0) + sisa;
     }
   });
 

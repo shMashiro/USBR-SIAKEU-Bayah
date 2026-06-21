@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Plus,
   Pencil,
@@ -9,20 +9,21 @@ import {
   GraduationCap,
   DollarSign,
   BookOpen,
+  Users,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { useAuth } from '@/lib/hooks/useAuth';
 import { SkeletonTable } from '@/components/ui/LoadingSkeleton';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
-import { formatRupiah } from '@/lib/utils/currency';
 import {
   getAngkatanList,
   createAngkatan,
   updateAngkatan,
   deleteAngkatan,
 } from '@/lib/firebase/services/angkatan';
-import type { Angkatan, AngkatanFormData, BiayaAngkatan } from '@/types';
+import { getMahasiswaList } from '@/lib/firebase/services/mahasiswa';
+import type { Angkatan, AngkatanFormData, BiayaAngkatan, Mahasiswa } from '@/types';
 
 /* ------------------------------------------------------------------ */
 /*  Biaya field config                                                */
@@ -39,7 +40,6 @@ const BIAYA_FIELDS: BiayaFieldConfig[] = [
   { key: 'pkkmb', label: 'Biaya PKKMB', defaultValue: 0 },
   { key: 'dsp', label: 'Dana Sumbangan Pendidikan', defaultValue: 0 },
   { key: 'reg_kms', label: 'Registrasi & Kemahasiswaan', defaultValue: 0 },
-  { key: 'spp_per_sks', label: 'SPP per SKS', defaultValue: 50000 },
   { key: 'bkm', label: 'Bakti Karya Mahasiswa / KKN', defaultValue: 0 },
   { key: 'pplk', label: 'PPLK / Kerja Praktik', defaultValue: 0 },
   { key: 'sk_bim', label: 'SK Bimbingan', defaultValue: 0 },
@@ -50,26 +50,12 @@ const BIAYA_FIELDS: BiayaFieldConfig[] = [
 ];
 
 function getDefaultBiaya(): BiayaAngkatan {
-  const biaya: Record<string, number> = {};
+  const biaya: Record<string, any> = {};
   BIAYA_FIELDS.forEach((f) => {
     biaya[f.key] = f.defaultValue;
   });
+  biaya.spp_per_jurusan = {};
   return biaya as unknown as BiayaAngkatan;
-}
-
-function getTotalBiaya(biaya: BiayaAngkatan): number {
-  return (
-    biaya.pmb +
-    biaya.pkkmb +
-    biaya.dsp +
-    biaya.reg_kms +
-    biaya.bkm +
-    biaya.pplk +
-    biaya.sk_bim +
-    biaya.bimbingan +
-    biaya.sidang +
-    biaya.wisuda
-  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -142,15 +128,19 @@ interface AngkatanModalProps {
   onClose: () => void;
   onSave: (data: AngkatanFormData) => Promise<void>;
   editData?: Angkatan | null;
+  prodiOptions: string[];
 }
 
-function AngkatanModal({ open, onClose, onSave, editData }: AngkatanModalProps) {
+function AngkatanModal({ open, onClose, onSave, editData, prodiOptions }: AngkatanModalProps) {
   const isEdit = !!editData;
   const [saving, setSaving] = useState(false);
   const [formId, setFormId] = useState(editData?.id || '');
   const [namaAngkatan, setNamaAngkatan] = useState(editData?.namaAngkatan || '');
   const [tahunMasuk, setTahunMasuk] = useState(editData?.tahunMasuk || '');
   const [biaya, setBiaya] = useState<BiayaAngkatan>(editData?.biaya || getDefaultBiaya());
+
+  // SPP per Jurusan state
+  const [sppPerJurusan, setSppPerJurusan] = useState<Record<string, number>>({});
 
   // Reset form when editData changes
   useEffect(() => {
@@ -159,11 +149,47 @@ function AngkatanModal({ open, onClose, onSave, editData }: AngkatanModalProps) 
       setNamaAngkatan(editData?.namaAngkatan || '');
       setTahunMasuk(editData?.tahunMasuk || '');
       setBiaya(editData?.biaya || getDefaultBiaya());
+      setSppPerJurusan(editData?.biaya?.spp_per_jurusan ?? {});
     }
   }, [open, editData]);
 
   const handleBiayaChange = (key: keyof BiayaAngkatan, value: number) => {
     setBiaya((prev) => ({ ...prev, [key]: value }));
+  };
+
+  // SPP per Jurusan row management
+  const sppEntries = Object.entries(sppPerJurusan);
+
+  const handleAddSppRow = () => {
+    // Add empty row with key placeholder
+    const key = `__new_${Date.now()}`;
+    setSppPerJurusan((prev) => ({ ...prev, [key]: 0 }));
+  };
+
+  const handleRemoveSppRow = (key: string) => {
+    setSppPerJurusan((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
+
+  const handleSppProdiChange = (oldKey: string, newProdi: string) => {
+    setSppPerJurusan((prev) => {
+      const next: Record<string, number> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if (k === oldKey) {
+          next[newProdi] = v;
+        } else {
+          next[k] = v;
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleSppNominalChange = (key: string, value: number) => {
+    setSppPerJurusan((prev) => ({ ...prev, [key]: value }));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -172,13 +198,23 @@ function AngkatanModal({ open, onClose, onSave, editData }: AngkatanModalProps) 
       toast.error('Mohon lengkapi semua field yang wajib diisi');
       return;
     }
+
+    // Clean up spp_per_jurusan: remove temp keys and empty entries
+    const cleanSpp: Record<string, number> = {};
+    for (const [k, v] of Object.entries(sppPerJurusan)) {
+      const cleanKey = k.startsWith('__new_') ? '' : k;
+      if (cleanKey && v > 0) {
+        cleanSpp[cleanKey] = v;
+      }
+    }
+
     setSaving(true);
     try {
       await onSave({
         id: formId.trim(),
         namaAngkatan: namaAngkatan.trim(),
         tahunMasuk: tahunMasuk.trim(),
-        biaya,
+        biaya: { ...biaya, spp_per_jurusan: cleanSpp },
       });
       onClose();
     } catch (err: unknown) {
@@ -298,11 +334,113 @@ function AngkatanModal({ open, onClose, onSave, editData }: AngkatanModalProps) 
                     key={field.key}
                     id={`biaya-${field.key}`}
                     label={field.label}
-                    value={biaya[field.key]}
+                    value={(biaya as any)[field.key] ?? field.defaultValue}
                     onChange={(val) => handleBiayaChange(field.key, val)}
                   />
                 ))}
               </div>
+            </div>
+
+            {/* SPP per Jurusan */}
+            <div>
+              <h3 className="text-sm font-semibold text-gray-900 mb-3 flex items-center gap-2">
+                <GraduationCap size={14} className="text-muted" />
+                SPP per Jurusan
+              </h3>
+              <p className="text-xs text-muted mb-3">
+                Nominal SPP flat per semester untuk setiap program studi
+              </p>
+
+              <div className="space-y-3">
+                {sppEntries.map(([prodi, nominal]) => {
+                  const isNewRow = prodi.startsWith('__new_');
+                  return (
+                    <div key={prodi} className="flex items-end gap-3">
+                      {/* Prodi selector */}
+                      <div className="flex-1">
+                        <label className="block text-xs font-medium text-gray-700 mb-1.5">
+                          Program Studi
+                        </label>
+                        {isNewRow ? (
+                          <select
+                            value=""
+                            onChange={(e) => {
+                              if (e.target.value === '__custom__') {
+                                const custom = prompt('Masukkan nama program studi:');
+                                if (custom?.trim()) {
+                                  handleSppProdiChange(prodi, custom.trim());
+                                }
+                              } else if (e.target.value) {
+                                handleSppProdiChange(prodi, e.target.value);
+                              }
+                            }}
+                            className="
+                              w-full rounded-lg border border-gray-300 px-3 py-2 text-sm bg-white
+                              focus:border-[#1e3a5f] focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]/20
+                              transition-colors
+                            "
+                          >
+                            <option value="">Pilih Prodi...</option>
+                            {prodiOptions
+                              .filter((p) => !sppPerJurusan[p])
+                              .map((p) => (
+                                <option key={p} value={p}>{p}</option>
+                              ))}
+                            <option value="__custom__">Lainnya (input manual)...</option>
+                          </select>
+                        ) : (
+                          <input
+                            type="text"
+                            value={prodi}
+                            readOnly
+                            className="
+                              w-full rounded-lg border border-gray-300 px-3 py-2 text-sm
+                              bg-gray-50 text-muted
+                            "
+                          />
+                        )}
+                      </div>
+
+                      {/* Nominal */}
+                      <div className="w-48">
+                        <RupiahInput
+                          label="Nominal SPP"
+                          id={`spp-${prodi}`}
+                          value={nominal}
+                          onChange={(val) => handleSppNominalChange(prodi, val)}
+                        />
+                      </div>
+
+                      {/* Remove button */}
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveSppRow(prodi)}
+                        className="
+                          flex h-9 w-9 items-center justify-center rounded-lg mb-0.5
+                          text-gray-400 hover:bg-red-50 hover:text-red-600
+                          transition-colors shrink-0
+                        "
+                        title="Hapus"
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={handleAddSppRow}
+                className="
+                  mt-3 inline-flex items-center gap-2 rounded-lg border border-dashed border-gray-300
+                  px-4 py-2 text-sm font-medium text-gray-600
+                  hover:border-[#1e3a5f] hover:text-[#1e3a5f] transition-colors
+                "
+              >
+                <Plus size={14} />
+                Tambah Jurusan
+              </button>
             </div>
           </div>
 
@@ -350,6 +488,7 @@ function AngkatanModal({ open, onClose, onSave, editData }: AngkatanModalProps) 
 export default function AngkatanPage() {
   const { loading: authLoading } = useAuth();
   const [angkatanList, setAngkatanList] = useState<Angkatan[]>([]);
+  const [mahasiswaList, setMahasiswaList] = useState<Mahasiswa[]>([]);
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<Angkatan | null>(null);
@@ -361,8 +500,12 @@ export default function AngkatanPage() {
   /* Fetch data */
   const fetchData = useCallback(async () => {
     try {
-      const list = await getAngkatanList();
-      setAngkatanList(list);
+      const [angList, mhsList] = await Promise.all([
+        getAngkatanList(),
+        getMahasiswaList(),
+      ]);
+      setAngkatanList(angList);
+      setMahasiswaList(mhsList);
     } catch (err) {
       toast.error('Gagal memuat data angkatan');
       console.error(err);
@@ -374,6 +517,31 @@ export default function AngkatanPage() {
   useEffect(() => {
     fetchData();
   }, [fetchData]);
+
+  /* Mahasiswa statistics per angkatan */
+  const mhsStats = useMemo(() => {
+    const statsMap: Record<string, { reguler: number; nonReguler: number; nonaktif: number }> = {};
+    mahasiswaList.forEach((mhs) => {
+      if (!statsMap[mhs.angkatanId]) {
+        statsMap[mhs.angkatanId] = { reguler: 0, nonReguler: 0, nonaktif: 0 };
+      }
+      const entry = statsMap[mhs.angkatanId];
+      if (mhs.isPindahan) {
+        entry.nonReguler++;
+      } else if (['cuti', 'lulus', 'keluar'].includes(mhs.statusMahasiswa)) {
+        entry.nonaktif++;
+      } else if (mhs.statusMahasiswa === 'aktif') {
+        entry.reguler++;
+      }
+    });
+    return statsMap;
+  }, [mahasiswaList]);
+
+  /* Unique prodi list for SPP per Jurusan dropdown */
+  const prodiOptions = useMemo(() => {
+    const set = new Set(mahasiswaList.map((m) => m.prodi).filter(Boolean));
+    return Array.from(set).sort();
+  }, [mahasiswaList]);
 
   /* Handlers */
   const handleOpenCreate = () => {
@@ -447,7 +615,7 @@ export default function AngkatanPage() {
       {/* Table card */}
       <div className="rounded-xl bg-white shadow-sm ring-1 ring-gray-100 overflow-hidden">
         {isLoading ? (
-          <SkeletonTable rows={5} columns={5} />
+          <SkeletonTable rows={5} columns={6} />
         ) : angkatanList.length === 0 ? (
           /* Empty state */
           <div className="flex flex-col items-center justify-center py-16 px-4 text-center">
@@ -485,11 +653,14 @@ export default function AngkatanPage() {
                     <th className="px-5 py-3 text-left text-xs font-semibold text-muted uppercase tracking-wider">
                       Tahun Masuk
                     </th>
-                    <th className="px-5 py-3 text-left text-xs font-semibold text-muted uppercase tracking-wider">
-                      SPP / SKS
+                    <th className="px-5 py-3 text-center text-xs font-semibold text-muted uppercase tracking-wider">
+                      Mhs Reguler
                     </th>
-                    <th className="px-5 py-3 text-left text-xs font-semibold text-muted uppercase tracking-wider">
-                      Total Biaya Tetap
+                    <th className="px-5 py-3 text-center text-xs font-semibold text-muted uppercase tracking-wider">
+                      Mhs Non-Reguler
+                    </th>
+                    <th className="px-5 py-3 text-center text-xs font-semibold text-muted uppercase tracking-wider">
+                      Mhs Nonaktif
                     </th>
                     <th className="px-5 py-3 text-right text-xs font-semibold text-muted uppercase tracking-wider">
                       Aksi
@@ -497,105 +668,123 @@ export default function AngkatanPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {angkatanList.map((a) => (
-                    <tr
-                      key={a.id}
-                      className="border-b border-gray-100 last:border-0 hover:bg-gray-50 transition-colors"
-                    >
-                      <td className="px-5 py-4">
-                        <div className="flex items-center gap-3">
-                          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#1e3a5f]/10 text-xs font-bold text-[#1e3a5f]">
-                            {a.id}
+                  {angkatanList.map((a) => {
+                    const stats = mhsStats[a.id] || { reguler: 0, nonReguler: 0, nonaktif: 0 };
+                    return (
+                      <tr
+                        key={a.id}
+                        className="border-b border-gray-100 last:border-0 hover:bg-gray-50 transition-colors"
+                      >
+                        <td className="px-5 py-4">
+                          <div className="flex items-center gap-3">
+                            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#1e3a5f]/10 text-xs font-bold text-[#1e3a5f]">
+                              {a.id}
+                            </div>
+                            <span className="font-medium text-gray-900">
+                              {a.namaAngkatan}
+                            </span>
                           </div>
-                          <span className="font-medium text-gray-900">
-                            {a.namaAngkatan}
+                        </td>
+                        <td className="px-5 py-4 text-gray-600">{a.tahunMasuk}</td>
+                        <td className="px-5 py-4 text-center">
+                          <span className="inline-flex items-center gap-1 text-green-700 font-medium">
+                            <Users size={13} className="text-green-500" />
+                            {stats.reguler}
                           </span>
-                        </div>
-                      </td>
-                      <td className="px-5 py-4 text-gray-600">{a.tahunMasuk}</td>
-                      <td className="px-5 py-4 text-gray-600 font-mono text-xs">
-                        {formatRupiah(a.biaya.spp_per_sks)}
-                      </td>
-                      <td className="px-5 py-4 text-gray-600 font-mono text-xs">
-                        {formatRupiah(getTotalBiaya(a.biaya))}
-                      </td>
-                      <td className="px-5 py-4">
-                        <div className="flex items-center justify-end gap-1">
-                          <button
-                            onClick={() => handleOpenEdit(a)}
-                            className="
-                              flex h-8 w-8 items-center justify-center rounded-lg
-                              text-gray-400 hover:bg-[#1e3a5f]/10 hover:text-[#1e3a5f]
-                              transition-colors
-                            "
-                            title="Edit"
-                          >
-                            <Pencil size={15} />
-                          </button>
-                          <button
-                            onClick={() => setDeleteTarget(a)}
-                            className="
-                              flex h-8 w-8 items-center justify-center rounded-lg
-                              text-gray-400 hover:bg-red-50 hover:text-red-600
-                              transition-colors
-                            "
-                            title="Hapus"
-                          >
-                            <Trash2 size={15} />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                        </td>
+                        <td className="px-5 py-4 text-center">
+                          <span className="inline-flex items-center gap-1 text-purple-700 font-medium">
+                            <Users size={13} className="text-purple-500" />
+                            {stats.nonReguler}
+                          </span>
+                        </td>
+                        <td className="px-5 py-4 text-center">
+                          <span className="inline-flex items-center gap-1 text-gray-500 font-medium">
+                            <Users size={13} className="text-gray-400" />
+                            {stats.nonaktif}
+                          </span>
+                        </td>
+                        <td className="px-5 py-4">
+                          <div className="flex items-center justify-end gap-1">
+                            <button
+                              onClick={() => handleOpenEdit(a)}
+                              className="
+                                flex h-8 w-8 items-center justify-center rounded-lg
+                                text-gray-400 hover:bg-[#1e3a5f]/10 hover:text-[#1e3a5f]
+                                transition-colors
+                              "
+                              title="Edit"
+                            >
+                              <Pencil size={15} />
+                            </button>
+                            <button
+                              onClick={() => setDeleteTarget(a)}
+                              className="
+                                flex h-8 w-8 items-center justify-center rounded-lg
+                                text-gray-400 hover:bg-red-50 hover:text-red-600
+                                transition-colors
+                              "
+                              title="Hapus"
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
 
             {/* Mobile cards */}
             <div className="md:hidden divide-y divide-gray-100">
-              {angkatanList.map((a) => (
-                <div key={a.id} className="p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-3">
-                      <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#1e3a5f]/10 text-xs font-bold text-[#1e3a5f]">
-                        {a.id}
+              {angkatanList.map((a) => {
+                const stats = mhsStats[a.id] || { reguler: 0, nonReguler: 0, nonaktif: 0 };
+                return (
+                  <div key={a.id} className="p-4 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-3">
+                        <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#1e3a5f]/10 text-xs font-bold text-[#1e3a5f]">
+                          {a.id}
+                        </div>
+                        <div>
+                          <p className="font-medium text-gray-900 text-sm">{a.namaAngkatan}</p>
+                          <p className="text-xs text-muted">Tahun Masuk: {a.tahunMasuk}</p>
+                        </div>
                       </div>
-                      <div>
-                        <p className="font-medium text-gray-900 text-sm">{a.namaAngkatan}</p>
-                        <p className="text-xs text-muted">Tahun Masuk: {a.tahunMasuk}</p>
+                      <div className="flex items-center gap-1">
+                        <button
+                          onClick={() => handleOpenEdit(a)}
+                          className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 hover:bg-[#1e3a5f]/10 hover:text-[#1e3a5f] transition-colors"
+                        >
+                          <Pencil size={15} />
+                        </button>
+                        <button
+                          onClick={() => setDeleteTarget(a)}
+                          className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 hover:bg-red-50 hover:text-red-600 transition-colors"
+                        >
+                          <Trash2 size={15} />
+                        </button>
                       </div>
                     </div>
-                    <div className="flex items-center gap-1">
-                      <button
-                        onClick={() => handleOpenEdit(a)}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 hover:bg-[#1e3a5f]/10 hover:text-[#1e3a5f] transition-colors"
-                      >
-                        <Pencil size={15} />
-                      </button>
-                      <button
-                        onClick={() => setDeleteTarget(a)}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 hover:bg-red-50 hover:text-red-600 transition-colors"
-                      >
-                        <Trash2 size={15} />
-                      </button>
+                    <div className="grid grid-cols-3 gap-2 text-xs">
+                      <div className="rounded-lg bg-green-50 px-3 py-2">
+                        <p className="text-green-600">Reguler</p>
+                        <p className="font-medium text-green-900">{stats.reguler}</p>
+                      </div>
+                      <div className="rounded-lg bg-purple-50 px-3 py-2">
+                        <p className="text-purple-600">Non-Reguler</p>
+                        <p className="font-medium text-purple-900">{stats.nonReguler}</p>
+                      </div>
+                      <div className="rounded-lg bg-gray-50 px-3 py-2">
+                        <p className="text-muted">Nonaktif</p>
+                        <p className="font-medium text-gray-900">{stats.nonaktif}</p>
+                      </div>
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 gap-2 text-xs">
-                    <div className="rounded-lg bg-gray-50 px-3 py-2">
-                      <p className="text-muted">SPP / SKS</p>
-                      <p className="font-mono font-medium text-gray-900">
-                        {formatRupiah(a.biaya.spp_per_sks)}
-                      </p>
-                    </div>
-                    <div className="rounded-lg bg-gray-50 px-3 py-2">
-                      <p className="text-muted">Total Biaya Tetap</p>
-                      <p className="font-mono font-medium text-gray-900">
-                        {formatRupiah(getTotalBiaya(a.biaya))}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </>
         )}
@@ -610,6 +799,7 @@ export default function AngkatanPage() {
         }}
         onSave={handleSave}
         editData={editTarget}
+        prodiOptions={prodiOptions}
       />
 
       {/* Delete confirmation */}

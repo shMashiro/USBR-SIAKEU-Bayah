@@ -193,7 +193,7 @@ export default function TunggakanPage() {
           item.mahasiswa.nim,
           item.mahasiswa.nama,
           getAngkatanLabel(item.mahasiswa.angkatanId),
-          PaymentTypeLabels[item.tagihan.jenisPembayaran] || item.tagihan.jenisPembayaran,
+          PaymentTypeLabels[item.tagihan.jenisPembayaran] ?? item.tagihan.jenisPembayaran ?? '-',
           item.tagihan.nominal,
           sisa,
         ]);
@@ -477,7 +477,7 @@ export default function TunggakanPage() {
                         {getAngkatanLabel(item.mahasiswa.angkatanId)}
                       </td>
                       <td className="px-5 py-3.5 text-sm text-gray-600">
-                        {PaymentTypeLabels[item.tagihan.jenisPembayaran]}
+                        {PaymentTypeLabels[item.tagihan.jenisPembayaran] ?? item.tagihan.jenisPembayaran ?? '-'}
                       </td>
                       <td className="px-5 py-3.5 text-sm text-gray-900 text-right font-medium">
                         {formatRupiah(item.tagihan.nominal)}
