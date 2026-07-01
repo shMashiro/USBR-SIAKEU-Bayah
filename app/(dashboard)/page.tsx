@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import Link from 'next/link';
 import { format } from 'date-fns';
 import { id as localeId } from 'date-fns/locale';
@@ -15,12 +15,13 @@ import {
   Plus,
   Info,
   ChevronRight,
+  RefreshCw,
 } from 'lucide-react';
 import { SkeletonText } from '@/components/ui/LoadingSkeleton';
 import StatusBadge from '@/components/ui/StatusBadge';
 import { formatRupiah, formatRupiahShort } from '@/lib/utils/currency';
 import { safeToDate } from '@/lib/utils/date';
-import { getDashboardStats, type DashboardStats } from '@/lib/firebase/services/dashboard';
+import { getDashboardStats, updateDashboardStats, type DashboardStats } from '@/lib/firebase/services/dashboard';
 
 // Recharts components
 import {
@@ -95,6 +96,7 @@ function SummaryCard({
 export default function DashboardPage() {
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
@@ -113,14 +115,44 @@ export default function DashboardPage() {
     loadStats();
   }, []);
 
+  const handleRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const data = await updateDashboardStats();
+      setStats(data);
+    } catch (error) {
+      console.error('Error refreshing dashboard stats:', error);
+    } finally {
+      setRefreshing(false);
+    }
+  }, []);
+
   return (
     <div className="space-y-6">
       {/* Page title */}
-      <div>
-        <h1 className="text-2xl font-bold text-gray-900 animate-fade-in">Dashboard</h1>
-        <p className="text-sm text-muted mt-0.5">
-          Ringkasan informasi keuangan terkini
-        </p>
+      <div className="flex items-start justify-between">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900 animate-fade-in">Dashboard</h1>
+          <p className="text-sm text-muted mt-0.5">
+            Ringkasan informasi keuangan terkini
+          </p>
+        </div>
+        <div className="flex items-center gap-3">
+          {stats?.lastUpdated && (
+            <span className="text-xs text-muted hidden sm:inline">
+              Diperbarui: {new Date(stats.lastUpdated).toLocaleString('id-ID', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: 'short' })}
+            </span>
+          )}
+          <button
+            onClick={handleRefresh}
+            disabled={refreshing || loading}
+            className="flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-medium text-secondary shadow-sm ring-1 ring-gray-200 hover:bg-gray-50 disabled:opacity-50 transition-all"
+            title="Perbarui statistik sekarang"
+          >
+            <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} />
+            {refreshing ? 'Memperbarui...' : 'Refresh'}
+          </button>
+        </div>
       </div>
 
       {/* Active semester banner */}

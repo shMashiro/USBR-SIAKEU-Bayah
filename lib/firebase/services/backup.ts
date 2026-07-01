@@ -7,8 +7,8 @@ import {
   serverTimestamp,
   Timestamp,
 } from 'firebase/firestore';
-import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { db, storage } from '@/lib/firebase/client';
+import { db } from '@/lib/firebase/client';
+import { format } from 'date-fns';
 
 export interface BackupHistoryItem {
   id: string;
@@ -19,8 +19,8 @@ export interface BackupHistoryItem {
   status: 'berhasil' | 'gagal';
 }
 
-export async function createManualBackup(adminName: string): Promise<string> {
-  const collections = [
+export async function createManualBackup(adminName: string, selectedCollections?: string[]): Promise<{ fileName: string; fileContent: string }> {
+  const allCollections = [
     'admins',
     'angkatan',
     'semester',
@@ -28,57 +28,65 @@ export async function createManualBackup(adminName: string): Promise<string> {
     'tagihan',
     'pembayaran',
     'notifikasi',
+    'jenis_biaya',
+    'tarif_biaya',
+    'kms_holds',
+    'tagihan_payment_items',
   ];
+
+  const targetCollections = selectedCollections && selectedCollections.length > 0
+    ? allCollections.filter(c => selectedCollections.includes(c))
+    : allCollections;
+
   const backupData: Record<string, any[]> = {};
 
-  // Fetch all collections concurrently
-  const snapshots = await Promise.all(
-    collections.map((colName) => getDocs(collection(db, colName)))
-  );
-
-  collections.forEach((colName, idx) => {
-    backupData[colName] = snapshots[idx].docs.map((d) => ({ id: d.id, ...d.data() }));
-  });
-
-  const jsonString = JSON.stringify(backupData, null, 2);
-  const blob = new Blob([jsonString], { type: 'application/json' });
-
-  // Format: backup_YYYY-MM-DD_HHMMSS.json
-  const now = new Date();
-  const dateStr = now.toISOString().slice(0, 10);
-  const timeStr = now.toTimeString().slice(0, 8).replace(/:/g, '');
-  const fileName = `backup_${dateStr}_${timeStr}.json`;
-
   try {
-    // 1. Upload to Firebase Storage
-    const storageRef = ref(storage, `backups/${fileName}`);
-    await uploadBytes(storageRef, blob);
-    const fileUrl = await getDownloadURL(storageRef);
+    for (const colName of targetCollections) {
+      const snap = await getDocs(collection(db, colName));
+      backupData[colName] = snap.docs.map((d) => ({
+        id: d.id,
+        ...d.data(),
+      }));
+    }
 
-    // 2. Log in backup_logs
-    const logRef = await addDoc(collection(db, 'backup_logs'), {
-      createdAt: serverTimestamp(),
-      fileName,
-      fileUrl,
-      ukuranFile: `${(blob.size / 1024).toFixed(2)} KB`,
-      type: 'manual',
-      status: 'berhasil',
-      createdByNama: adminName,
-    });
+    // Convert to JSON and create Blob
+    const jsonStr = JSON.stringify(backupData, null, 2);
+    const blob = new Blob([jsonStr], { type: 'application/json' });
 
-    return logRef.id;
-  } catch (error) {
-    console.error('Backup upload failed:', error);
-    // Log failed backup
+    // Format: backup_YYYY-MM-DD_HHMMSS.json
+    const now = new Date();
+    const dateStr = now.toISOString().slice(0, 10);
+    const timeStr = now.toTimeString().slice(0, 8).replace(/:/g, '');
+    const fileName = `backup_${dateStr}_${timeStr}.json`;
+
+    // 2. Log in backup_logs (NO Storage upload!)
     await addDoc(collection(db, 'backup_logs'), {
       createdAt: serverTimestamp(),
       fileName,
       fileUrl: '',
       ukuranFile: `${(blob.size / 1024).toFixed(2)} KB`,
       type: 'manual',
-      status: 'gagal',
+      status: 'berhasil',
       createdByNama: adminName,
+      backupCollections: targetCollections,
     });
+
+    return { fileName, fileContent: jsonStr };
+  } catch (error) {
+    console.error('Manual backup failed:', error);
+    try {
+      await addDoc(collection(db, 'backup_logs'), {
+        createdAt: serverTimestamp(),
+        fileName: `backup_failed_${format(new Date(), 'yyyyMMdd_HHmmss')}.json`,
+        fileUrl: '',
+        ukuranFile: '0 KB',
+        type: 'manual',
+        status: 'gagal',
+        createdByNama: adminName,
+      });
+    } catch (logErr) {
+      console.error('Failed to log backup failure:', logErr);
+    }
     throw error;
   }
 }
@@ -144,7 +152,14 @@ function deepConvertTimestamps(obj: any): any {
   return obj;
 }
 
-export async function restoreFromBackup(backupData: any, currentAdminUid?: string): Promise<void> {
+export interface DuplicateItem {
+  collection: string;
+  id: string;
+  existingData: any;
+  backupData: any;
+}
+
+export async function detectDuplicates(backupData: any): Promise<DuplicateItem[]> {
   const collections = [
     'admins',
     'angkatan',
@@ -153,55 +168,100 @@ export async function restoreFromBackup(backupData: any, currentAdminUid?: strin
     'tagihan',
     'pembayaran',
     'notifikasi',
+    'jenis_biaya',
+    'tarif_biaya',
+    'kms_holds',
+    'tagihan_payment_items',
   ];
 
-  // 1. Validate format
+  const duplicates: DuplicateItem[] = [];
+
   for (const colName of collections) {
     if (!backupData[colName] || !Array.isArray(backupData[colName])) {
+      continue;
+    }
+
+    const snap = await getDocs(collection(db, colName));
+    const existingMap = new Map(snap.docs.map(d => [d.id, d.data()]));
+
+    for (const item of backupData[colName]) {
+      const { id, ...data } = item;
+      if (existingMap.has(id)) {
+        duplicates.push({
+          collection: colName,
+          id,
+          existingData: existingMap.get(id),
+          backupData: data,
+        });
+      }
+    }
+  }
+
+  return duplicates;
+}
+
+export async function restoreFromBackup(
+  backupData: any,
+  currentAdminUid?: string,
+  resolutions: Record<string, 'replace' | 'skip'> = {}
+): Promise<void> {
+  const collections = [
+    'admins',
+    'angkatan',
+    'semester',
+    'mahasiswa',
+    'tagihan',
+    'pembayaran',
+    'notifikasi',
+    'jenis_biaya',
+    'tarif_biaya',
+    'kms_holds',
+    'tagihan_payment_items',
+  ];
+
+  // 1. Validate format & default missing ones to empty arrays
+  for (const colName of collections) {
+    if (!backupData[colName]) {
+      backupData[colName] = [];
+    }
+    if (!Array.isArray(backupData[colName])) {
       throw new Error(
-        `Format file backup tidak valid: data "${colName}" tidak ditemukan.`
+        `Format file backup tidak valid: data "${colName}" tidak berbentuk array.`
       );
     }
   }
 
-  // 2. Recreate collections (clear and write)
+  // 2. Additive Restore
   for (const colName of collections) {
     // Special rule for admins: if backup contains empty admins list, preserve current admins completely
     if (colName === 'admins' && backupData.admins.length === 0) {
       continue;
     }
 
-    const snap = await getDocs(collection(db, colName));
-
-    // Delete existing
     let batch = writeBatch(db);
     let count = 0;
-    for (const d of snap.docs) {
-      // Never delete the currently logged-in admin to prevent lockout
-      if (colName === 'admins' && currentAdminUid && d.id === currentAdminUid) {
-        continue;
-      }
-      batch.delete(doc(db, colName, d.id));
-      count++;
-      if (count >= 500) {
-        await batch.commit();
-        batch = writeBatch(db);
-        count = 0;
-      }
-    }
-    if (count > 0) {
-      await batch.commit();
-    }
 
-    // Write backup data
-    batch = writeBatch(db);
-    count = 0;
     for (const item of backupData[colName]) {
       const { id, ...data } = item;
       const processedData = deepConvertTimestamps({ ...data });
+      const docRef = doc(db, colName, id);
 
+      const resKey = `${colName}/${id}`;
+      const resolution = resolutions[resKey];
 
-      batch.set(doc(db, colName, id), processedData);
+      // Handle duplicate resolution
+      if (resolution === 'skip') {
+        continue;
+      }
+
+      // Never overwrite the currently logged-in admin unless explicitly chosen
+      if (colName === 'admins' && currentAdminUid && id === currentAdminUid) {
+        if (resolution !== 'replace') {
+          continue;
+        }
+      }
+
+      batch.set(docRef, processedData);
       count++;
       if (count >= 500) {
         await batch.commit();
@@ -209,6 +269,7 @@ export async function restoreFromBackup(backupData: any, currentAdminUid?: strin
         count = 0;
       }
     }
+
     if (count > 0) {
       await batch.commit();
     }

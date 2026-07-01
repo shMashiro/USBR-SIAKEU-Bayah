@@ -1,8 +1,1 @@
-{
-  "crons": [
-    {
-      "path": "/api/backup/auto",
-      "schedule": "0 17 * * 0"
-    }
-  ]
-}
+{}

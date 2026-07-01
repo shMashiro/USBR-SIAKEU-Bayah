@@ -10,7 +10,6 @@ import {
   where,
   serverTimestamp,
   writeBatch,
-  increment,
   setDoc,
   Timestamp,
   limit,
@@ -25,6 +24,8 @@ import type {
 import { generateNotaId } from '@/lib/utils/notaId';
 import { getActiveSemester } from './semester';
 import { createNotification } from './notifikasi';
+import { recalculateTagihanStatus, checkKmsHoldsForSemester } from './billing';
+import { updateDashboardStats } from './dashboard';
 
 const PEMBAYARAN_COL = 'pembayaran';
 const TAGIHAN_COL = 'tagihan';
@@ -213,60 +214,64 @@ export async function createPembayaran(
   // Track if we need to send ACC notification
   let accCreatedForSemesterLabel: string | null = null;
 
-  // Update each tagihan
+  // Create tagihan payment items
   for (const sel of wizardData.selectedTagihan) {
-    const tagihanRef = doc(db, TAGIHAN_COL, sel.tagihanId);
-    const tagSnap = await getDoc(tagihanRef);
+    const itemRef = doc(collection(db, 'tagihan_payment_items'));
+    batch.set(itemRef, {
+      tagihanId: sel.tagihanId,
+      pembayaranId: pembayaranRef.id,
+      nominal: sel.nominal,
+      createdAt: serverTimestamp(),
+    });
+  }
+
+  await batch.commit();
+
+  // Recalculate status and trigger KMS hold / ACC hooks
+  for (const sel of wizardData.selectedTagihan) {
+    const tagRef = doc(db, TAGIHAN_COL, sel.tagihanId);
+    const tagSnap = await getDoc(tagRef);
     if (tagSnap.exists()) {
       const tData = tagSnap.data() as Tagihan;
-      const newPaid = tData.totalDibayar + sel.nominal;
-      const newStatus = newPaid >= tData.nominal ? 'lunas' : 'cicilan';
-      const newCicilan = tData.cicilanKe + 1;
+      const { status: newStatus } = await recalculateTagihanStatus(sel.tagihanId);
 
-      batch.update(tagihanRef, {
-        totalDibayar: newPaid,
-        status: newStatus,
-        cicilanKe: newCicilan,
-        updatedAt: serverTimestamp(),
-      });
-
-      // ACC Kemahasiswaan: auto-create when REG becomes lunas for active semester
+      // ACC Kemahasiswaan: auto-create when REG becomes lunas AND there is an active hold
       if (
         tData.jenisPembayaran === 'REG' &&
         newStatus === 'lunas' &&
-        activeSemester &&
-        tData.semesterId === activeSemester.id
+        tData.semesterId
       ) {
-        // Check for existing entry to avoid duplicates
-        const existingQuery = query(
-          collection(db, 'acc_kemahasiswaan'),
-          where('mahasiswaId', '==', wizardData.mahasiswaId),
-          where('semesterId', '==', activeSemester.id)
-        );
-        const existingSnap = await getDocs(existingQuery);
+        // Check if there is an active hold for this student and semester
+        const kmsHold = await checkKmsHoldsForSemester(wizardData.mahasiswaId, tData.semesterId);
+        if (kmsHold && kmsHold.status === 'open') {
+          // Check for existing entry to avoid duplicates
+          const existingQuery = query(
+            collection(db, 'acc_kemahasiswaan'),
+            where('mahasiswaId', '==', wizardData.mahasiswaId),
+            where('semesterId', '==', tData.semesterId)
+          );
+          const existingSnap = await getDocs(existingQuery);
 
-        if (existingSnap.empty) {
-          const accRef = doc(collection(db, 'acc_kemahasiswaan'));
-          batch.set(accRef, {
-            mahasiswaId: wizardData.mahasiswaId,
-            mahasiswaNama: mahasiswaData.nama,
-            mahasiswaNIM: mahasiswaData.nim,
-            semesterId: activeSemester.id,
-            semesterLabel: activeSemester.label,
-            tagihanId: sel.tagihanId,
-            pembayaranId: pembayaranRef.id,
-            status: 'menunggu',
-            createdAt: serverTimestamp(),
-            disetujuiPada: null,
-            disetujuiOleh: null,
-          });
-          accCreatedForSemesterLabel = activeSemester.label;
+          if (existingSnap.empty) {
+            await addDoc(collection(db, 'acc_kemahasiswaan'), {
+              mahasiswaId: wizardData.mahasiswaId,
+              mahasiswaNama: mahasiswaData.nama,
+              mahasiswaNIM: mahasiswaData.nim,
+              semesterId: tData.semesterId,
+              semesterLabel: activeSemester?.label || 'Semester Aktif',
+              tagihanId: sel.tagihanId,
+              pembayaranId: pembayaranRef.id,
+              status: 'menunggu',
+              createdAt: serverTimestamp(),
+              disetujuiPada: null,
+              disetujuiOleh: null,
+            });
+            accCreatedForSemesterLabel = activeSemester?.label || 'Semester Aktif';
+          }
         }
       }
     }
   }
-
-  await batch.commit();
 
   // Send notification for ACC Kemahasiswaan (non-blocking)
   if (accCreatedForSemesterLabel) {
@@ -282,6 +287,9 @@ export async function createPembayaran(
       console.error('Failed to send ACC notification:', notifErr);
     }
   }
+
+  // Update dashboard stats (non-blocking)
+  updateDashboardStats().catch(console.error);
 
   return pembayaranRef.id;
 }
@@ -307,24 +315,23 @@ export async function cancelPembayaran(
     dibatalkanOleh: adminId,
   });
 
-  // Revert each tagihan
-  for (const item of pembayaran.items) {
-    const tagihanRef = doc(db, TAGIHAN_COL, item.tagihanId);
-    const tagSnap = await getDoc(tagihanRef);
-    if (tagSnap.exists()) {
-      const tData = tagSnap.data() as Tagihan;
-      const newPaid = Math.max(0, tData.totalDibayar - item.nominal);
-      const newStatus = newPaid >= tData.nominal ? 'lunas' : (newPaid <= 0 ? 'belum_bayar' : 'cicilan');
-      const newCicilan = Math.max(0, tData.cicilanKe - 1);
-
-      batch.update(tagihanRef, {
-        totalDibayar: newPaid,
-        status: newStatus,
-        cicilanKe: newCicilan,
-        updatedAt: serverTimestamp(),
-      });
-    }
-  }
+  // Revert each tagihan's payment items
+  const itemsQuery = query(
+    collection(db, 'tagihan_payment_items'),
+    where('pembayaranId', '==', pembayaranId)
+  );
+  const itemsSnap = await getDocs(itemsQuery);
+  itemsSnap.docs.forEach((d) => {
+    batch.delete(d.ref);
+  });
 
   await batch.commit();
+
+  // Recalculate status for all affected tagihans
+  for (const item of pembayaran.items) {
+    await recalculateTagihanStatus(item.tagihanId);
+  }
+
+  // Update dashboard stats (non-blocking)
+  updateDashboardStats().catch(console.error);
 }

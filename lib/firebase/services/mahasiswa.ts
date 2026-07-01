@@ -11,12 +11,12 @@ import {
   where,
   serverTimestamp,
   limit,
-  writeBatch,
+  getCountFromServer,
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase/client';
 import type { Mahasiswa, MahasiswaFormData } from '@/types';
-import { getAngkatanById } from './angkatan';
-import { getActiveSemester } from './semester';
+import { generateTagihanAwal, generateTagihanKonversi } from './billing';
+import { updateDashboardStats } from './dashboard';
 
 const COLLECTION = 'mahasiswa';
 
@@ -96,6 +96,7 @@ export async function createMahasiswa(data: MahasiswaFormData): Promise<string> 
     isPindahan: data.isPindahan,
     konversiTotal: data.konversiTotal || null,
     konversiDibayar: data.isPindahan ? 0 : null,
+    jurusanId: data.jurusanId || null,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -103,127 +104,16 @@ export async function createMahasiswa(data: MahasiswaFormData): Promise<string> 
   const mhsId = docRef.id;
 
   try {
-    const angkatan = await getAngkatanById(data.angkatanId);
-    if (angkatan) {
-      const activeSem = await getActiveSemester();
-      const batch = writeBatch(db);
-      const tagihanList: any[] = [];
-
-      // 1. One-time fees
-      if (angkatan.biaya.pmb > 0) {
-        tagihanList.push({
-          mahasiswaId: mhsId,
-          semesterId: null,
-          jenisPembayaran: 'PMB',
-          label: 'PMB - Penerimaan Mahasiswa Baru',
-          nominal: angkatan.biaya.pmb,
-          sksJumlah: null,
-          status: 'belum_bayar',
-          totalDibayar: 0,
-          cicilanKe: 0,
-          maxCicilan: 1,
-        });
-      }
-      
-      if (angkatan.biaya.pkkmb > 0) {
-        tagihanList.push({
-          mahasiswaId: mhsId,
-          semesterId: null,
-          jenisPembayaran: 'PKK',
-          label: 'PKKMB - Pengenalan Kehidupan Kampus',
-          nominal: angkatan.biaya.pkkmb,
-          sksJumlah: null,
-          status: 'belum_bayar',
-          totalDibayar: 0,
-          cicilanKe: 0,
-          maxCicilan: 1,
-        });
-      }
-
-      if (angkatan.biaya.dsp > 0) {
-        tagihanList.push({
-          mahasiswaId: mhsId,
-          semesterId: null,
-          jenisPembayaran: 'DSP',
-          label: 'DSP - Dana Sumbangan Pendidikan',
-          nominal: angkatan.biaya.dsp,
-          sksJumlah: null,
-          status: 'belum_bayar',
-          totalDibayar: 0,
-          cicilanKe: 0,
-          maxCicilan: 1,
-        });
-      }
-
-      // KNV fee for transfer student
-      if (data.isPindahan && data.konversiTotal && data.konversiTotal > 0) {
-        const sppPerSks = angkatan.biaya.spp_per_jurusan?.[data.prodi] ?? 0;
-        const nominalKnv = sppPerSks > 0 ? Math.round(sppPerSks / 20) * data.konversiTotal : 0;
-        if (nominalKnv > 0) {
-          tagihanList.push({
-            mahasiswaId: mhsId,
-            semesterId: null,
-            jenisPembayaran: 'KNV',
-            label: `Konversi SKS - ${data.konversiTotal} SKS`,
-            nominal: nominalKnv,
-            sksJumlah: data.konversiTotal,
-            status: 'belum_bayar',
-            totalDibayar: 0,
-            cicilanKe: 0,
-            maxCicilan: 1,
-          });
-        }
-      }
-
-      // 2. Active Semester fees
-      if (activeSem) {
-        if (angkatan.biaya.reg_kms > 0) {
-          tagihanList.push({
-            mahasiswaId: mhsId,
-            semesterId: activeSem.id,
-            jenisPembayaran: 'REG',
-            label: `Registrasi & Kemahasiswaan - ${activeSem.label}`,
-            nominal: angkatan.biaya.reg_kms,
-            sksJumlah: null,
-            status: 'belum_bayar',
-            totalDibayar: 0,
-            cicilanKe: 0,
-            maxCicilan: 1,
-          });
-        }
-
-        const nominalSpp = angkatan.biaya.spp_per_jurusan?.[data.prodi] ?? 0;
-        if (nominalSpp > 0) {
-          tagihanList.push({
-            mahasiswaId: mhsId,
-            semesterId: activeSem.id,
-            jenisPembayaran: 'SPP',
-            label: `SPP - ${activeSem.label}`,
-            nominal: nominalSpp,
-            sksJumlah: null,
-            status: 'belum_bayar',
-            totalDibayar: 0,
-            cicilanKe: 0,
-            maxCicilan: 5,
-          });
-        }
-      }
-
-      // Write tagihan in batch
-      for (const tagihan of tagihanList) {
-        const tRef = doc(collection(db, 'tagihan'));
-        batch.set(tRef, {
-          ...tagihan,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-      
-      await batch.commit();
+    await generateTagihanAwal(mhsId);
+    if (data.isPindahan && data.konversiTotal && data.konversiTotal > 0) {
+      await generateTagihanKonversi(mhsId, data.konversiTotal);
     }
   } catch (err) {
     console.error('Failed to auto-generate tagihan:', err);
   }
+
+  // Update dashboard stats (non-blocking)
+  updateDashboardStats().catch(console.error);
 
   return mhsId;
 }
@@ -240,6 +130,8 @@ export async function updateMahasiswa(
 
 export async function deleteMahasiswa(id: string): Promise<void> {
   await deleteDoc(doc(db, COLLECTION, id));
+  // Update dashboard stats (non-blocking)
+  updateDashboardStats().catch(console.error);
 }
 
 export async function countMahasiswaAktif(): Promise<number> {
@@ -247,6 +139,6 @@ export async function countMahasiswaAktif(): Promise<number> {
     collection(db, COLLECTION),
     where('statusMahasiswa', '==', 'aktif')
   );
-  const snapshot = await getDocs(q);
-  return snapshot.size;
+  const countSnap = await getCountFromServer(q);
+  return countSnap.data().count;
 }

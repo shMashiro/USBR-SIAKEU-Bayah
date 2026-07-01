@@ -3,7 +3,6 @@ import {
   doc,
   getDocs,
   getDoc,
-  addDoc,
   setDoc,
   updateDoc,
   deleteDoc,

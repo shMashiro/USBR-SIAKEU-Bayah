@@ -13,6 +13,10 @@ import type {
   Pembayaran,
   Notifikasi,
   BackupLog,
+  JenisBiaya,
+  TarifBiaya,
+  KmsHold,
+  TagihanPaymentItem,
 } from '@/types';
 
 /**
@@ -43,3 +47,8 @@ export const tagihanConverter = createConverter<Tagihan>();
 export const pembayaranConverter = createConverter<Pembayaran>();
 export const notifikasiConverter = createConverter<Notifikasi>();
 export const backupLogConverter = createConverter<BackupLog>();
+export const jenisBiayaConverter = createConverter<JenisBiaya>();
+export const tarifBiayaConverter = createConverter<TarifBiaya>();
+export const kmsHoldConverter = createConverter<KmsHold>();
+export const tagihanPaymentItemConverter = createConverter<TagihanPaymentItem>();
+

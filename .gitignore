@@ -42,3 +42,9 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Development utility scripts (NOT for production)
+/scratch/
+
+# Agent config
+.agents/

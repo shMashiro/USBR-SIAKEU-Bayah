@@ -1,6 +1,9 @@
 import {
   collection,
+  doc,
+  getDoc,
   getDocs,
+  setDoc,
   query,
   where,
   orderBy,
@@ -24,9 +27,70 @@ export interface DashboardStats {
   pembayaran6Bulan: { bulan: string; nominal: number }[];
   tunggakanPerJenis: { name: string; value: number }[];
   recentActivity: Pembayaran[];
+  lastUpdated: string | null;
 }
 
+// ============================================================
+// Stats cache document path: /stats/dashboard
+// ============================================================
+
+const STATS_DOC_PATH = 'stats';
+const STATS_DOC_ID = 'dashboard';
+const STALE_MINUTES = 15; // Consider cache stale after 15 minutes
+
+/**
+ * Get dashboard stats from precomputed cache (1 read).
+ * If cache is missing or stale, triggers a background recompute.
+ */
 export async function getDashboardStats(): Promise<DashboardStats> {
+  try {
+    const statsRef = doc(db, STATS_DOC_PATH, STATS_DOC_ID);
+    const statsSnap = await getDoc(statsRef);
+
+    if (statsSnap.exists()) {
+      const cached = statsSnap.data();
+      const lastUpdated = cached.lastUpdated
+        ? safeToDate(cached.lastUpdated)
+        : null;
+
+      // Check if cache is still fresh
+      const isFresh =
+        lastUpdated &&
+        Date.now() - lastUpdated.getTime() < STALE_MINUTES * 60 * 1000;
+
+      const stats: DashboardStats = {
+        totalTunggakan: cached.totalTunggakan ?? 0,
+        pemasukanBulanIni: cached.pemasukanBulanIni ?? 0,
+        potensiPendapatan: cached.potensiPendapatan ?? 0,
+        mahasiswaAktif: cached.mahasiswaAktif ?? 0,
+        activeSemesterLabel: cached.activeSemesterLabel ?? 'Belum Dikonfigurasi',
+        pembayaran6Bulan: cached.pembayaran6Bulan ?? [],
+        tunggakanPerJenis: cached.tunggakanPerJenis ?? [],
+        recentActivity: cached.recentActivity ?? [],
+        lastUpdated: lastUpdated ? lastUpdated.toISOString() : null,
+      };
+
+      // If stale, trigger background refresh (non-blocking)
+      if (!isFresh) {
+        updateDashboardStats().catch(console.error);
+      }
+
+      return stats;
+    }
+  } catch (err) {
+    console.error('Error reading cached dashboard stats:', err);
+  }
+
+  // No cache found — do a full compute
+  return updateDashboardStats();
+}
+
+/**
+ * Full recompute of dashboard statistics.
+ * Reads all tagihan + pembayaran, then writes result to /stats/dashboard.
+ * This is the EXPENSIVE operation — only called when cache is stale or forced.
+ */
+export async function updateDashboardStats(): Promise<DashboardStats> {
   const [activeSemester, semesterList] = await Promise.all([
     getActiveSemester(),
     getSemesterList(),
@@ -37,7 +101,7 @@ export async function getDashboardStats(): Promise<DashboardStats> {
 
   // 1. Get all tagihan for calculating total tunggakan & total potential revenue
   const tagihanSnap = await getDocs(collection(db, 'tagihan'));
-  const allTagihan = tagihanSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() } as Tagihan));
+  const allTagihan = tagihanSnap.docs.map((d) => ({ id: d.id, ...d.data() } as Tagihan));
 
   // Filter to only visible tagihan (exclude future semester bills)
   const visibleTagihan = filterVisibleTagihan(allTagihan, activeSemesterId, semesterList);
@@ -48,13 +112,13 @@ export async function getDashboardStats(): Promise<DashboardStats> {
 
   visibleTagihan.forEach((data) => {
     const sisa = data.nominal - data.totalDibayar;
-    
+
     // Sum total potentials
     totalPotensi += data.nominal;
 
     if (data.status !== 'lunas') {
       totalTunggakan += sisa;
-      
+
       // Group by payment type with human-readable label
       const jenis = data.jenisPembayaran || 'Lainnya';
       const label = (PaymentTypeLabels as Record<string, string>)[jenis] ?? jenis;
@@ -76,7 +140,7 @@ export async function getDashboardStats(): Promise<DashboardStats> {
   );
   const pemBulanIniSnap = await getDocs(pembayaranBulanIniQuery);
   const pemasukanBulanIni = pemBulanIniSnap.docs
-    .map((doc) => doc.data() as Pembayaran)
+    .map((d) => d.data() as Pembayaran)
     .filter((p) => p.status === 'aktif')
     .reduce((sum, p) => sum + (p.totalNominal || 0), 0);
 
@@ -96,7 +160,7 @@ export async function getDashboardStats(): Promise<DashboardStats> {
   // Initialize last 6 months with 0
   const monthlyData: Record<string, number> = {};
   const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
-  
+
   for (let i = 5; i >= 0; i--) {
     const d = new Date();
     d.setMonth(d.getMonth() - i);
@@ -104,8 +168,8 @@ export async function getDashboardStats(): Promise<DashboardStats> {
     monthlyData[label] = 0;
   }
 
-  pem6BulanSnap.docs.forEach((doc) => {
-    const data = doc.data() as Pembayaran;
+  pem6BulanSnap.docs.forEach((d) => {
+    const data = d.data() as Pembayaran;
     if (data.status !== 'aktif') return; // Filter active only in memory to avoid Firestore composite index
     const date = safeToDate(data.tanggalInput);
     if (!date) return;
@@ -127,12 +191,14 @@ export async function getDashboardStats(): Promise<DashboardStats> {
     limit(5)
   );
   const recentSnap = await getDocs(recentQuery);
-  const recentActivity = recentSnap.docs.map((doc) => ({
-    id: doc.id,
-    ...doc.data(),
+  const recentActivity = recentSnap.docs.map((d) => ({
+    id: d.id,
+    ...d.data(),
   } as Pembayaran));
 
-  return {
+  const lastUpdated = new Date().toISOString();
+
+  const stats: DashboardStats = {
     totalTunggakan,
     pemasukanBulanIni,
     potensiPendapatan: totalPotensi,
@@ -141,5 +207,18 @@ export async function getDashboardStats(): Promise<DashboardStats> {
     pembayaran6Bulan,
     tunggakanPerJenis,
     recentActivity,
+    lastUpdated,
   };
+
+  // Write precomputed stats to Firestore cache document
+  try {
+    await setDoc(doc(db, STATS_DOC_PATH, STATS_DOC_ID), {
+      ...stats,
+      lastUpdated: Timestamp.fromDate(new Date()),
+    });
+  } catch (err) {
+    console.error('Failed to write dashboard stats cache:', err);
+  }
+
+  return stats;
 }

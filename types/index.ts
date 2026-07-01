@@ -121,6 +121,7 @@ export interface Mahasiswa {
   isPindahan: boolean;
   konversiTotal: number | null;   // total SKS to pay for pindahan
   konversiDibayar: number | null; // how much already paid
+  jurusanId?: string | null;      // ref to jurusan
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }
@@ -138,6 +139,7 @@ export interface Tagihan {
   totalDibayar: number;            // running total paid
   cicilanKe: number;               // current installment count (for SPP)
   maxCicilan: number;              // max installments (SPP=5, others=1)
+  jenisBiayaId?: string | null;    // ref to jenis_biaya
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }
@@ -216,6 +218,7 @@ export interface MahasiswaFormData {
   statusMahasiswa: StatusMahasiswa;
   isPindahan: boolean;
   konversiTotal: number | null;
+  jurusanId?: string | null;
 }
 
 /** Form data for creating angkatan */
@@ -333,3 +336,44 @@ export interface AccKemahasiswaan {
   disetujuiPada: Timestamp | null;
   disetujuiOleh: string | null;
 }
+
+// ============================================================
+// New Billing & Firestore Models
+// ============================================================
+
+export type KategoriBiaya = 'one_time_awal' | 'one_time_akhir' | 'per_semester' | 'per_unit';
+
+export interface JenisBiaya {
+  id: string;                    // e.g. "SPP", "REG", "BKM", "BIM_1", "BIM_2", etc.
+  nama: string;
+  kategori: KategoriBiaya;
+  createdAt: Timestamp;
+}
+
+export interface TarifBiaya {
+  id: string;
+  jenisBiayaId: string;
+  angkatanId: string;
+  jurusanId: string | null;      // null means global default for this angkatan
+  nominal: number;
+  createdAt: Timestamp;
+}
+
+export interface KmsHold {
+  id: string;
+  mahasiswaId: string;
+  semesterId: string;
+  status: 'open' | 'released';
+  createdAt: Timestamp;
+  releasedAt: Timestamp | null;
+  releasedBy: string | null;     // adminId
+}
+
+export interface TagihanPaymentItem {
+  id: string;
+  tagihanId: string;
+  pembayaranId: string;
+  nominal: number;
+  createdAt: Timestamp;
+}
+

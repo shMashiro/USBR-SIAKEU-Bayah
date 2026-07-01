@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { toast } from 'sonner';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -35,6 +36,12 @@ import { SkeletonCard, SkeletonTable } from '@/components/ui/LoadingSkeleton';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import { formatRupiah } from '@/lib/utils/currency';
 import type { Mahasiswa, Tagihan, Pembayaran, Semester } from '@/types';
+import {
+  generateTagihanMilestone,
+  generateTagihanKonversi,
+  releaseKmsHoldManual,
+  checkKmsHoldsForSemester,
+} from '@/lib/firebase/services/billing';
 
 /* ------------------------------------------------------------------ */
 /*  Helpers                                                            */
@@ -100,35 +107,99 @@ export default function MahasiswaDetailPage({
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
+  // New billing & KMS hold state
+  const [activeSemester, setActiveSemester] = useState<Semester | null>(null);
+  const [kmsHold, setKmsHold] = useState<any | null>(null);
+  const [actionLoading, setActionLoading] = useState(false);
+  const [milestoneType, setMilestoneType] = useState('');
+  const [showMilestoneDialog, setShowMilestoneDialog] = useState(false);
+  const [sksCount, setSksCount] = useState(0);
+  const [showKonversiDialog, setShowKonversiDialog] = useState(false);
+
   /* ---- Fetch data ---- */
-  useEffect(() => {
-    async function fetchData() {
-      setLoading(true);
-      try {
-        const [mhs, allTagihan, pembayaran, activeSemester, semesterList] = await Promise.all([
-          getMahasiswaById(id),
-          getTagihanByMahasiswa(id),
-          getPembayaranList({ mahasiswaId: id }),
-          getActiveSemester(),
-          getSemesterList(),
-        ]);
-        setMahasiswa(mhs);
-        // Filter tagihan: only show those for semesters up to the active one
-        const visibleTagihan = filterVisibleTagihan(
-          allTagihan,
-          activeSemester?.id || null,
-          semesterList
-        );
-        setTagihanList(visibleTagihan);
-        setPembayaranList(pembayaran);
-      } catch (err) {
-        console.error('Error fetching mahasiswa detail:', err);
-      } finally {
-        setLoading(false);
+  const fetchData = useCallback(async () => {
+    try {
+      const [mhs, allTagihan, pembayaran, activeSem, semesterList] = await Promise.all([
+        getMahasiswaById(id),
+        getTagihanByMahasiswa(id),
+        getPembayaranList({ mahasiswaId: id }),
+        getActiveSemester(),
+        getSemesterList(),
+      ]);
+      setMahasiswa(mhs);
+      setActiveSemester(activeSem);
+
+      // Filter tagihan: only show those for semesters up to the active one
+      const visibleTagihan = filterVisibleTagihan(
+        allTagihan,
+        activeSem?.id || null,
+        semesterList
+      );
+      setTagihanList(visibleTagihan);
+      setPembayaranList(pembayaran);
+
+      if (activeSem) {
+        const hold = await checkKmsHoldsForSemester(id, activeSem.id);
+        setKmsHold(hold);
+      } else {
+        setKmsHold(null);
       }
+    } catch (err) {
+      console.error('Error fetching mahasiswa detail:', err);
     }
-    if (id) fetchData();
   }, [id]);
+
+  useEffect(() => {
+    setLoading(true);
+    fetchData().finally(() => setLoading(false));
+  }, [fetchData]);
+
+  /* ---- Action handlers ---- */
+  const handleReleaseHold = async () => {
+    if (!kmsHold || !user) return;
+    setActionLoading(true);
+    try {
+      await releaseKmsHoldManual(kmsHold.id, user.uid);
+      toast.success('KMS Hold berhasil dilepas secara manual.');
+      await fetchData();
+    } catch (err: any) {
+      toast.error(err.message || 'Gagal melepas KMS Hold');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleGenerateMilestone = async () => {
+    if (!milestoneType) return;
+    setActionLoading(true);
+    try {
+      await generateTagihanMilestone(id, milestoneType);
+      toast.success('Tagihan milestone berhasil dibuat.');
+      setShowMilestoneDialog(false);
+      setMilestoneType('');
+      await fetchData();
+    } catch (err: any) {
+      toast.error(err.message || 'Gagal membuat tagihan milestone');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleGenerateKonversi = async () => {
+    if (sksCount <= 0) return;
+    setActionLoading(true);
+    try {
+      await generateTagihanKonversi(id, sksCount);
+      toast.success('Tagihan konversi SKS berhasil dibuat.');
+      setShowKonversiDialog(false);
+      setSksCount(0);
+      await fetchData();
+    } catch (err: any) {
+      toast.error(err.message || 'Gagal membuat tagihan konversi SKS');
+    } finally {
+      setActionLoading(false);
+    }
+  };
 
   /* ---- Delete handler ---- */
   async function handleDelete() {
@@ -352,6 +423,61 @@ export default function MahasiswaDetailPage({
       </div>
 
       {/* ================================================================ */}
+      {/*  Holds & Billing Controls                                        */}
+      {/* ================================================================ */}
+      <div className="rounded-xl bg-white shadow-sm ring-1 ring-gray-100 p-6 space-y-4">
+        <h2 className="text-base font-semibold text-gray-900 flex items-center gap-2">
+          <Receipt size={18} className="text-muted" />
+          Aksi Keuangan & Holds
+        </h2>
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center justify-between">
+          <div className="space-y-1">
+            <p className="text-sm font-medium text-gray-700">Status KMS Hold</p>
+            {kmsHold ? (
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center rounded-full bg-red-100 px-3 py-1 text-xs font-medium text-red-700 animate-pulse">
+                  Hold Aktif (REG & KMS)
+                </span>
+                <p className="text-xs text-muted">Mahasiswa belum dapat KRS sebelum disetujui.</p>
+              </div>
+            ) : (
+              <span className="inline-flex items-center rounded-full bg-green-100 px-3 py-1 text-xs font-medium text-green-700">
+                Tidak Ada Hold / Released
+              </span>
+            )}
+          </div>
+          
+          <div className="flex flex-wrap gap-2">
+            {kmsHold && (
+              <button
+                onClick={handleReleaseHold}
+                disabled={actionLoading}
+                className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-semibold text-white bg-amber-600 hover:bg-amber-700 active:scale-[0.98] transition-all disabled:opacity-60"
+              >
+                Lepas KMS Hold Manual
+              </button>
+            )}
+            <button
+              onClick={() => setShowMilestoneDialog(true)}
+              disabled={actionLoading}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 px-3.5 py-2 text-sm font-semibold text-gray-700 bg-white hover:bg-gray-50 active:scale-[0.98] transition-all"
+            >
+              Generate Tagihan Milestone
+            </button>
+            {mahasiswa.isPindahan && (
+              <button
+                onClick={() => setShowKonversiDialog(true)}
+                disabled={actionLoading}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-purple-300 px-3.5 py-2 text-sm font-semibold text-purple-700 bg-purple-50 hover:bg-purple-100 active:scale-[0.98] transition-all"
+              >
+                Generate Konversi SKS
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* ================================================================ */}
       {/*  Tagihan Section                                                  */}
       {/* ================================================================ */}
       <div className="rounded-xl bg-white shadow-sm ring-1 ring-gray-100 overflow-hidden">
@@ -519,6 +645,85 @@ export default function MahasiswaDetailPage({
         cancelText="Batal"
         loading={deleting}
       />
+
+      {/* ---- Milestone Dialog Modal ---- */}
+      {showMilestoneDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-xl max-w-md w-full p-6 shadow-xl border border-gray-100">
+            <h3 className="text-lg font-bold text-gray-900 mb-4">Generate Tagihan Milestone</h3>
+            <div className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Pilih Jenis Kegiatan</label>
+                <select
+                  value={milestoneType}
+                  onChange={(e) => setMilestoneType(e.target.value)}
+                  className="w-full rounded-lg border border-gray-300 p-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
+                >
+                  <option value="">-- Pilih Milestone --</option>
+                  <option value="BKM">BKM (Bakti Karya Mahasiswa / KKN)</option>
+                  <option value="PPL">PPLK / Kerja Praktik</option>
+                  <option value="SKB">SK Bimbingan</option>
+                  <option value="BIM_1">Bimbingan 1 (TODO: Nominal)</option>
+                  <option value="BIM_2">Bimbingan 2 (TODO: Nominal)</option>
+                  <option value="SDG">Sidang</option>
+                  <option value="WSD">Wisuda</option>
+                </select>
+              </div>
+              <div className="flex justify-end gap-2 mt-6">
+                <button
+                  onClick={() => setShowMilestoneDialog(false)}
+                  className="px-4 py-2 text-sm font-medium text-gray-700 border border-gray-300 rounded-lg hover:bg-gray-50"
+                >
+                  Batal
+                </button>
+                <button
+                  onClick={handleGenerateMilestone}
+                  disabled={!milestoneType || actionLoading}
+                  className="px-4 py-2 text-sm font-medium text-white bg-[#1e3a5f] rounded-lg hover:bg-[#1a3354] disabled:opacity-60"
+                >
+                  Buat Tagihan
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ---- Konversi SKS Dialog Modal ---- */}
+      {showKonversiDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-xl max-w-md w-full p-6 shadow-xl border border-gray-100">
+            <h3 className="text-lg font-bold text-gray-900 mb-4">Generate Tagihan Konversi SKS</h3>
+            <div className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Jumlah SKS Konversi</label>
+                <input
+                  type="number"
+                  min="1"
+                  value={sksCount}
+                  onChange={(e) => setSksCount(parseInt(e.target.value, 10) || 0)}
+                  className="w-full rounded-lg border border-gray-300 p-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1e3a5f]"
+                />
+              </div>
+              <div className="flex justify-end gap-2 mt-6">
+                <button
+                  onClick={() => setShowKonversiDialog(false)}
+                  className="px-4 py-2 text-sm font-medium text-gray-700 border border-gray-300 rounded-lg hover:bg-gray-50"
+                >
+                  Batal
+                </button>
+                <button
+                  onClick={handleGenerateKonversi}
+                  disabled={sksCount <= 0 || actionLoading}
+                  className="px-4 py-2 text-sm font-medium text-white bg-[#1e3a5f] rounded-lg hover:bg-[#1a3354] disabled:opacity-60"
+                >
+                  Buat Tagihan
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

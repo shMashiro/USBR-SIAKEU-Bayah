@@ -41,7 +41,7 @@ export default function TunggakanPage() {
   const [searchQuery, setSearchQuery] = useState('');
 
   const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 50;
+  const itemsPerPage = 15;
 
   useEffect(() => {
     const fetchData = async () => {

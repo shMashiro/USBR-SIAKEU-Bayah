@@ -47,7 +47,8 @@ export default function NotificationBell() {
 
     const q = query(
       collection(db, 'notifikasi'),
-      where('adminId', 'in', [user.uid, 'all'])
+      where('adminId', 'in', [user.uid, 'all']),
+      limit(30)
     );
 
     const unsubscribe = onSnapshot(

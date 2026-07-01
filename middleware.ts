@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-const PUBLIC_PATHS = ['/login', '/waiting', '/suspended', '/_next', '/favicon.ico', '/api/backup/auto'];
+const PUBLIC_PATHS = ['/login', '/waiting', '/suspended', '/_next', '/favicon.ico'];
 
 function isPublicPath(pathname: string): boolean {
   return PUBLIC_PATHS.some((path) => pathname.startsWith(path));

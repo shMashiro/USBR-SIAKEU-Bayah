@@ -13,8 +13,6 @@ import {
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { storage } from '@/lib/firebase/client';
 
 import { useAuth } from '@/lib/hooks/useAuth';
 import { SkeletonCard } from '@/components/ui/LoadingSkeleton';
@@ -28,6 +26,31 @@ import {
   updateAdminProfile,
 } from '@/lib/firebase/services/admin';
 import type { Admin } from '@/types';
+
+/**
+ * Resize and convert an image file to a base64 data URL (max 200x200).
+ * Stored directly in Firestore to avoid Firebase Storage costs.
+ */
+async function fileToDataURL(file: File, maxSize = 200): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      let w = img.width;
+      let h = img.height;
+      if (w > h) { h = Math.round((h * maxSize) / w); w = maxSize; }
+      else { w = Math.round((w * maxSize) / h); h = maxSize; }
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) { reject(new Error('Canvas context unavailable')); return; }
+      ctx.drawImage(img, 0, 0, w, h);
+      resolve(canvas.toDataURL('image/jpeg', 0.8));
+    };
+    img.onerror = () => reject(new Error('Failed to load image'));
+    img.src = URL.createObjectURL(file);
+  });
+}
 
 /* ------------------------------------------------------------------ */
 /*  Helpers                                                           */
@@ -271,11 +294,9 @@ function EditProfilCard() {
     try {
       let photoURL: string | null | undefined;
 
-      // Upload photo if a new file was selected
+      // Convert photo to base64 data URL (no Firebase Storage needed)
       if (selectedFile) {
-        const storageRef = ref(storage, `admin-photos/${user.uid}`);
-        await uploadBytes(storageRef, selectedFile);
-        photoURL = await getDownloadURL(storageRef);
+        photoURL = await fileToDataURL(selectedFile);
       }
 
       const updateData: { nama?: string; photoURL?: string | null } = {
