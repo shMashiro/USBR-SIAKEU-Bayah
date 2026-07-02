@@ -13,6 +13,8 @@ import { SkeletonTable } from '@/components/ui/LoadingSkeleton';
 import { formatRupiah } from '@/lib/utils/currency';
 import { safeToDate } from '@/lib/utils/date';
 import { getPembayaranList } from '@/lib/firebase/services/pembayaran';
+import { getOfflinePayments, syncOfflinePayments, type OfflinePayment } from '@/lib/firebase/services/offlinePayment';
+import { AlertCircle, RefreshCw } from 'lucide-react';
 import type { Pembayaran } from '@/types';
 
 export default function PembayaranPage() {
@@ -22,6 +24,37 @@ export default function PembayaranPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('semua');
   const [limitCount, setLimitCount] = useState(50);
+  
+  const [offlinePayments, setOfflinePayments] = useState<OfflinePayment[]>([]);
+  const [syncing, setSyncing] = useState(false);
+
+  useEffect(() => {
+    setOfflinePayments(getOfflinePayments());
+  }, []);
+
+  const handleSync = async () => {
+    if (syncing) return;
+    setSyncing(true);
+    try {
+      const results = await syncOfflinePayments();
+      const successCount = results.filter((r) => r.success).length;
+      const failCount = results.length - successCount;
+      if (successCount > 0) {
+        toast.success(`${successCount} pembayaran offline berhasil disinkronisasi`);
+        const data = await getPembayaranList({ limitCount });
+        setPembayaranList(data);
+      }
+      if (failCount > 0) {
+        toast.error(`${failCount} pembayaran gagal disinkronisasi. Pastikan kuota reset.`);
+      }
+      setOfflinePayments(getOfflinePayments());
+    } catch (err) {
+      console.error('Error syncing:', err);
+      toast.error('Gagal sinkronisasi data offline');
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   useEffect(() => {
     async function fetchData() {
@@ -81,6 +114,32 @@ export default function PembayaranPage() {
           Input Pembayaran
         </Link>
       </div>
+
+      {/* Offline payments banner */}
+      {offlinePayments.length > 0 && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-amber-50 border border-amber-200 rounded-xl p-4">
+          <div className="flex items-start gap-3">
+            <AlertCircle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
+            <div>
+              <h3 className="text-sm font-semibold text-amber-900">
+                Ada {offlinePayments.length} Pembayaran Offline Pending
+              </h3>
+              <p className="text-xs text-amber-700 mt-0.5 leading-relaxed">
+                Tersimpan aman di browser Anda karena kuota Firebase habis. 
+                <strong className="text-amber-850"> JANGAN hapus cache/riwayat browser</strong> sebelum disinkronkan!
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={handleSync}
+            disabled={syncing}
+            className="flex items-center justify-center gap-1.5 self-start sm:self-center shrink-0 px-4 py-2 text-xs font-semibold text-white bg-amber-600 hover:bg-amber-700 disabled:opacity-50 transition-all rounded-lg shadow-sm cursor-pointer"
+          >
+            <RefreshCw size={14} className={syncing ? 'animate-spin' : ''} />
+            {syncing ? 'Menyinkronkan...' : 'Sinkronkan Sekarang'}
+          </button>
+        </div>
+      )}
 
       {/* Filters */}
       <div className="flex flex-col sm:flex-row gap-3">

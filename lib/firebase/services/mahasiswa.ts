@@ -15,8 +15,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase/client';
 import type { Mahasiswa, MahasiswaFormData } from '@/types';
-import { generateTagihanAwal, generateTagihanKonversi } from './billing';
-import { updateDashboardStats } from './dashboard';
+import { generateAllTagihanForStudent, generateTagihanKonversi } from './billing';
 
 const COLLECTION = 'mahasiswa';
 
@@ -104,16 +103,13 @@ export async function createMahasiswa(data: MahasiswaFormData): Promise<string> 
   const mhsId = docRef.id;
 
   try {
-    await generateTagihanAwal(mhsId);
+    await generateAllTagihanForStudent(mhsId);
     if (data.isPindahan && data.konversiTotal && data.konversiTotal > 0) {
       await generateTagihanKonversi(mhsId, data.konversiTotal);
     }
   } catch (err) {
     console.error('Failed to auto-generate tagihan:', err);
   }
-
-  // Update dashboard stats (non-blocking)
-  updateDashboardStats().catch(console.error);
 
   return mhsId;
 }
@@ -130,8 +126,6 @@ export async function updateMahasiswa(
 
 export async function deleteMahasiswa(id: string): Promise<void> {
   await deleteDoc(doc(db, COLLECTION, id));
-  // Update dashboard stats (non-blocking)
-  updateDashboardStats().catch(console.error);
 }
 
 export async function countMahasiswaAktif(): Promise<number> {

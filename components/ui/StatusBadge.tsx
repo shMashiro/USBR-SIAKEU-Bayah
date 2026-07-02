@@ -16,6 +16,7 @@ type StatusVariant =
   | 'cuti'
   | 'lulus'
   | 'keluar'
+  | 'belum_rilis'
   | 'pindahan';
 
 export interface StatusBadgeProps {
@@ -100,6 +101,11 @@ const VARIANT_MAP: Record<StatusVariant, BadgeConfig> = {
     label: 'Pindahan',
     bg: 'bg-purple-100',
     text: 'text-purple-700',
+  },
+  belum_rilis: {
+    label: 'Belum Rilis',
+    bg: 'bg-gray-100',
+    text: 'text-gray-500',
   },
 };
 

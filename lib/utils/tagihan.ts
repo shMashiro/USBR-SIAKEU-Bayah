@@ -36,6 +36,9 @@ export function isTagihanVisible(
   activeSemesterId: string | null,
   semesterList: Semester[]
 ): boolean {
+  // If the tagihan is not released yet, it is not visible or payable
+  if (tagihan.status === 'belum_rilis') return false;
+
   // One-time tagihan (no semester) → always visible
   if (!tagihan.semesterId) return true;
 

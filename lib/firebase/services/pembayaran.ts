@@ -25,7 +25,6 @@ import { generateNotaId } from '@/lib/utils/notaId';
 import { getActiveSemester } from './semester';
 import { createNotification } from './notifikasi';
 import { recalculateTagihanStatus, checkKmsHoldsForSemester } from './billing';
-import { updateDashboardStats } from './dashboard';
 
 const PEMBAYARAN_COL = 'pembayaran';
 const TAGIHAN_COL = 'tagihan';
@@ -288,9 +287,6 @@ export async function createPembayaran(
     }
   }
 
-  // Update dashboard stats (non-blocking)
-  updateDashboardStats().catch(console.error);
-
   return pembayaranRef.id;
 }
 
@@ -331,7 +327,4 @@ export async function cancelPembayaran(
   for (const item of pembayaran.items) {
     await recalculateTagihanStatus(item.tagihanId);
   }
-
-  // Update dashboard stats (non-blocking)
-  updateDashboardStats().catch(console.error);
 }

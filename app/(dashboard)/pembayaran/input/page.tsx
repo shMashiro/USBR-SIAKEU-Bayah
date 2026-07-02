@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, Suspense } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
   ArrowLeft,
   Search,
@@ -23,8 +23,9 @@ import { toast } from 'sonner';
 import { useAuth } from '@/lib/hooks/useAuth';
 import { SkeletonCard } from '@/components/ui/LoadingSkeleton';
 import { formatRupiah } from '@/lib/utils/currency';
-import { getMahasiswaList } from '@/lib/firebase/services/mahasiswa';
+import { getMahasiswaList, getMahasiswaById } from '@/lib/firebase/services/mahasiswa';
 import { getUnpaidTagihan, createPembayaran } from '@/lib/firebase/services/pembayaran';
+import { saveOfflinePayment, isQuotaError } from '@/lib/firebase/services/offlinePayment';
 import { getActiveSemester, getSemesterList } from '@/lib/firebase/services/semester';
 import { filterVisibleTagihan } from '@/lib/utils/tagihan';
 import type { Mahasiswa, Tagihan, PaymentWizardData, PaymentType } from '@/types';
@@ -101,8 +102,23 @@ interface SelectedItem {
 /* ------------------------------------------------------------------ */
 
 export default function InputPembayaranPage() {
+  return (
+    <Suspense fallback={
+      <div className="space-y-6">
+        <div className="h-4 w-48 rounded bg-gray-200 animate-pulse" />
+        <SkeletonCard rows={5} />
+      </div>
+    }>
+      <InputPembayaranContent />
+    </Suspense>
+  );
+}
+
+function InputPembayaranContent() {
   const { user, adminData } = useAuth();
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const mahasiswaIdParam = searchParams.get('mahasiswaId');
 
   // Wizard state
   const [currentStep, setCurrentStep] = useState(1);
@@ -128,6 +144,28 @@ export default function InputPembayaranPage() {
     return now.toISOString().split('T')[0];
   });
   const [catatan, setCatatan] = useState('');
+  const [showQuotaModal, setShowQuotaModal] = useState(false);
+
+  // Load student auto-direct if mahasiswaId parameter exists
+  useEffect(() => {
+    if (mahasiswaIdParam) {
+      setLoadingTagihan(true);
+      getMahasiswaById(mahasiswaIdParam)
+        .then((mhs) => {
+          if (mhs) {
+            setSelectedMahasiswa(mhs);
+            setCurrentStep(2);
+          } else {
+            toast.error('Mahasiswa tidak ditemukan');
+          }
+        })
+        .catch((err) => {
+          toast.error('Gagal memuat data mahasiswa');
+          console.error(err);
+        })
+        .finally(() => setLoadingTagihan(false));
+    }
+  }, [mahasiswaIdParam]);
 
   /* ---- Step 1: Search mahasiswa ---- */
   const handleSearch = useCallback(async () => {
@@ -279,8 +317,27 @@ export default function InputPembayaranPage() {
       toast.success('Pembayaran berhasil disimpan');
       router.push(`/pembayaran/${newId}`);
     } catch (err) {
-      toast.error('Gagal menyimpan pembayaran');
-      console.error(err);
+      if (isQuotaError(err)) {
+        try {
+          saveOfflinePayment({
+            wizardData: {
+              mahasiswaId: wizardData.mahasiswaId,
+              selectedTagihan: wizardData.selectedTagihan,
+              tanggalInput: wizardData.tanggalInput.toISOString(),
+              catatan: wizardData.catatan,
+            },
+            admin: { uid: user.uid, nama: adminData.nama },
+            mahasiswaData: { nama: selectedMahasiswa.nama, nim: selectedMahasiswa.nim }
+          });
+          setShowQuotaModal(true);
+        } catch (localErr) {
+          console.error('Failed to save offline payment:', localErr);
+          toast.error('Gagal menyimpan offline. Browser cache mungkin tidak tersedia.');
+        }
+      } else {
+        toast.error('Gagal menyimpan pembayaran');
+        console.error(err);
+      }
       setSubmitting(false);
     }
   };
@@ -741,6 +798,43 @@ export default function InputPembayaranPage() {
           </div>
         </div>
       </div>
+
+      {showQuotaModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl animate-scale-up">
+            <div className="flex flex-col items-center text-center">
+              <div className="w-12 h-12 bg-amber-50 rounded-full flex items-center justify-center mb-4">
+                <AlertCircle className="w-6 h-6 text-amber-600" />
+              </div>
+              <h3 className="text-lg font-bold text-gray-900 mb-2">
+                Kuota Harian Firebase Habis
+              </h3>
+              <p className="text-sm text-gray-600 mb-4 leading-relaxed">
+                Pembayaran ini berhasil disimpan sementara secara <strong>OFFLINE</strong> di browser perangkat Anda.
+              </p>
+              
+              <div className="bg-amber-50 border border-amber-100 rounded-lg p-4 mb-5 text-left text-xs text-amber-800 space-y-2">
+                <p className="font-semibold">⚠️ PANDUAN PENTING UNTUK KASIR:</p>
+                <ul className="list-disc list-inside space-y-1">
+                  <li><strong>Jangan menghapus cache / riwayat browser</strong> Anda agar data offline ini tidak terhapus.</li>
+                  <li>Lakukan pencatatan fisik (tulis tangan / screenshot) <strong>sebanyak 2 kali</strong> sebagai arsip fisik ganda.</li>
+                  <li>Anda dapat melakukan sinkronisasi data setelah kuota di-reset (besok atau di atas pukul 14:01 WIB).</li>
+                </ul>
+              </div>
+
+              <button
+                onClick={() => {
+                  setShowQuotaModal(false);
+                  router.push('/pembayaran');
+                }}
+                className="w-full inline-flex items-center justify-center rounded-lg bg-gray-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-gray-800 transition-colors shadow-sm cursor-pointer"
+              >
+                Saya Mengerti & Lanjutkan
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

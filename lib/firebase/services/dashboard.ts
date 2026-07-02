@@ -38,9 +38,24 @@ const STATS_DOC_PATH = 'stats';
 const STATS_DOC_ID = 'dashboard';
 const STALE_MINUTES = 15; // Consider cache stale after 15 minutes
 
+function shouldRefreshStats(lastUpdated: Date): boolean {
+  const now = new Date();
+  // Create a Date object for today at 14:01
+  const today1401 = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 14, 1, 0, 0);
+
+  if (now.getTime() >= today1401.getTime()) {
+    // If past 14:01 today, cache must have been updated after 14:01 today.
+    return lastUpdated.getTime() < today1401.getTime();
+  } else {
+    // If before 14:01 today, the most recent 14:01 was yesterday.
+    const yesterday1401 = new Date(today1401.getTime() - 24 * 60 * 60 * 1000);
+    return lastUpdated.getTime() < yesterday1401.getTime();
+  }
+}
+
 /**
  * Get dashboard stats from precomputed cache (1 read).
- * If cache is missing or stale, triggers a background recompute.
+ * Stats are only refreshed if they are stale (haven't been updated since the last 14:01 WIB occurrence).
  */
 export async function getDashboardStats(): Promise<DashboardStats> {
   try {
@@ -53,10 +68,8 @@ export async function getDashboardStats(): Promise<DashboardStats> {
         ? safeToDate(cached.lastUpdated)
         : null;
 
-      // Check if cache is still fresh
-      const isFresh =
-        lastUpdated &&
-        Date.now() - lastUpdated.getTime() < STALE_MINUTES * 60 * 1000;
+      // Check if cache was updated after the most recent 14:01 occurrence
+      const isFresh = lastUpdated ? !shouldRefreshStats(lastUpdated) : false;
 
       const stats: DashboardStats = {
         totalTunggakan: cached.totalTunggakan ?? 0,
@@ -113,8 +126,10 @@ export async function updateDashboardStats(): Promise<DashboardStats> {
   visibleTagihan.forEach((data) => {
     const sisa = data.nominal - data.totalDibayar;
 
-    // Sum total potentials
-    totalPotensi += data.nominal;
+    // Sum potential revenue: only unpaid amount (sisa) for the active semester
+    if (data.semesterId === activeSemesterId && data.status !== 'lunas') {
+      totalPotensi += sisa;
+    }
 
     if (data.status !== 'lunas') {
       totalTunggakan += sisa;

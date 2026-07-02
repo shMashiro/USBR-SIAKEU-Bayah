@@ -16,9 +16,7 @@ import {
   ArrowRightLeft,
   Receipt,
   CreditCard,
-  ExternalLink,
 } from 'lucide-react';
-import { Timestamp } from 'firebase/firestore';
 import { useAuth } from '@/lib/hooks/useAuth';
 import { safeToDate } from '@/lib/utils/date';
 import {
@@ -29,8 +27,8 @@ import {
   getTagihanByMahasiswa,
   getPembayaranList,
 } from '@/lib/firebase/services/pembayaran';
-import { getActiveSemester, getSemesterList } from '@/lib/firebase/services/semester';
-import { filterVisibleTagihan } from '@/lib/utils/tagihan';
+import { getActiveSemester } from '@/lib/firebase/services/semester';
+import { getStudentSemesterNumber } from '@/lib/utils/semester';
 import StatusBadge from '@/components/ui/StatusBadge';
 import { SkeletonCard, SkeletonTable } from '@/components/ui/LoadingSkeleton';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
@@ -42,6 +40,7 @@ import {
   releaseKmsHoldManual,
   checkKmsHoldsForSemester,
 } from '@/lib/firebase/services/billing';
+
 
 /* ------------------------------------------------------------------ */
 /*  Helpers                                                            */
@@ -80,11 +79,79 @@ function getTagihanBorderColor(status: string): string {
   }
 }
 
+
 import dynamic from 'next/dynamic';
 
 const PrintTunggakanButton = dynamic(() => import('./PrintTunggakanButton'), {
   ssr: false,
 });
+
+/* ------------------------------------------------------------------ */
+/*  Tagihan categorization helpers                                     */
+/* ------------------------------------------------------------------ */
+
+type CategorizedTagihan = {
+  category: string;
+  items: Tagihan[];
+};
+
+/**
+ * Group tagihans from Firestore by category:
+ * - 'Pembayaran Awal': semesterKe === null, jenis in [PMB, PKK, DSP]
+ * - 'Semester N': semesterKe === N (1-8)
+ * - 'Biaya Akhir / Milestone': semesterKe === null, jenis in [BKM, PPL, SKB, BIM, SDG, WSD, SKL]
+ * - 'Lainnya': anything else (KNV, SMP, MUL, PRK without semesterKe)
+ */
+function categorizeTagihans(tagihans: Tagihan[]): CategorizedTagihan[] {
+  const AWAL_TYPES = ['PMB', 'PKK', 'DSP'];
+  const AKHIR_TYPES = ['BKM', 'PPL', 'SKB', 'BIM', 'SDG', 'WSD', 'SKL',
+    'SK_BIM', 'BIMBINGAN', 'BIM_1', 'BIM_2', 'SIDANG', 'WISUDA'];
+
+  const map = new Map<string, Tagihan[]>();
+
+  const add = (cat: string, t: Tagihan) => {
+    if (!map.has(cat)) map.set(cat, []);
+    map.get(cat)!.push(t);
+  };
+
+  for (const t of tagihans) {
+    const jenis = t.jenisPembayaran as string;
+    if (t.semesterKe != null && t.semesterKe >= 1 && t.semesterKe <= 8) {
+      add(`Semester ${t.semesterKe}`, t);
+    } else if (t.semesterKe == null && AWAL_TYPES.includes(jenis)) {
+      add('Pembayaran Awal', t);
+    } else if (t.semesterKe == null && AKHIR_TYPES.includes(jenis)) {
+      add('Biaya Akhir / Milestone', t);
+    } else {
+      add('Lainnya', t);
+    }
+  }
+
+  // Sort items within each semester category by jenisPembayaran
+  const categoryOrder = [
+    'Pembayaran Awal',
+    ...Array.from({ length: 8 }, (_, i) => `Semester ${i + 1}`),
+    'Biaya Akhir / Milestone',
+    'Lainnya',
+  ];
+
+  const result: CategorizedTagihan[] = [];
+  for (const cat of categoryOrder) {
+    if (map.has(cat)) {
+      result.push({ category: cat, items: map.get(cat)! });
+    }
+  }
+  // Add any remaining categories not in order
+  for (const [cat, items] of map.entries()) {
+    if (!categoryOrder.includes(cat)) {
+      result.push({ category: cat, items });
+    }
+  }
+  return result;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Page component                                                     */
 
 /* ------------------------------------------------------------------ */
 /*  Page component                                                     */
@@ -119,23 +186,16 @@ export default function MahasiswaDetailPage({
   /* ---- Fetch data ---- */
   const fetchData = useCallback(async () => {
     try {
-      const [mhs, allTagihan, pembayaran, activeSem, semesterList] = await Promise.all([
+      const [mhs, allTagihan, pembayaran, activeSem] = await Promise.all([
         getMahasiswaById(id),
         getTagihanByMahasiswa(id),
         getPembayaranList({ mahasiswaId: id }),
         getActiveSemester(),
-        getSemesterList(),
       ]);
       setMahasiswa(mhs);
       setActiveSemester(activeSem);
-
-      // Filter tagihan: only show those for semesters up to the active one
-      const visibleTagihan = filterVisibleTagihan(
-        allTagihan,
-        activeSem?.id || null,
-        semesterList
-      );
-      setTagihanList(visibleTagihan);
+      // Show ALL tagihans from Firestore (including belum_rilis)
+      setTagihanList(allTagihan);
       setPembayaranList(pembayaran);
 
       if (activeSem) {
@@ -153,6 +213,10 @@ export default function MahasiswaDetailPage({
     setLoading(true);
     fetchData().finally(() => setLoading(false));
   }, [fetchData]);
+
+  // Categorize tagihans for grouped display
+  const categorizedTagihans = categorizeTagihans(tagihanList);
+
 
   /* ---- Action handlers ---- */
   const handleReleaseHold = async () => {
@@ -258,10 +322,12 @@ export default function MahasiswaDetailPage({
     );
   }
 
-  /* ---- Computed values ---- */
-  const totalTagihan = tagihanList.reduce((sum, t) => sum + t.nominal, 0);
-  const totalDibayar = tagihanList.reduce((sum, t) => sum + t.totalDibayar, 0);
+  /* ---- Computed values (exclude belum_rilis from financial summary) ---- */
+  const activeTagihans = tagihanList.filter((t) => t.status !== 'belum_rilis');
+  const totalTagihan = activeTagihans.reduce((sum, t) => sum + t.nominal, 0);
+  const totalDibayar = activeTagihans.reduce((sum, t) => sum + t.totalDibayar, 0);
   const totalSisa = totalTagihan - totalDibayar;
+
 
   return (
     <div className="space-y-6">
@@ -305,6 +371,17 @@ export default function MahasiswaDetailPage({
             {/* Action buttons */}
             <div className="flex items-center gap-2">
               <Link
+                href={`/pembayaran/input?mahasiswaId=${id}`}
+                className="
+                  inline-flex items-center gap-2 rounded-lg
+                  bg-[#1e3a5f] px-4 py-2 text-sm font-medium text-white
+                  hover:bg-[#162d4a] transition-all duration-200 shadow-sm hover:shadow active:scale-98
+                "
+              >
+                <CreditCard size={15} />
+                Bayar Direct
+              </Link>
+              <Link
                 href={`/mahasiswa/${id}/edit`}
                 className="
                   inline-flex items-center gap-2 rounded-lg border border-gray-300
@@ -346,7 +423,12 @@ export default function MahasiswaDetailPage({
               <div>
                 <p className="text-xs text-muted">Angkatan</p>
                 <p className="text-sm font-medium text-gray-900 mt-0.5">
-                  {mahasiswa.angkatanId}
+                  {mahasiswa.angkatanId}{' '}
+                  {activeSemester && (
+                    <span className="text-xs font-bold text-secondary">
+                      (Sem. {getStudentSemesterNumber(activeSemester.id, mahasiswa.angkatanId) || '—'})
+                    </span>
+                  )}
                 </p>
               </div>
             </div>
@@ -494,77 +576,91 @@ export default function MahasiswaDetailPage({
           </span>
         </div>
 
-        {tagihanList.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-10 text-center">
-            <Receipt size={32} className="text-gray-200 mb-2" />
-            <p className="text-sm text-muted">Belum ada tagihan</p>
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[700px]">
-              <thead>
-                <tr className="border-b border-gray-100 bg-gray-50/80">
-                  <th className="px-5 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
-                    Jenis
-                  </th>
-                  <th className="px-5 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
-                    Label
-                  </th>
-                  <th className="px-5 py-3 text-right text-xs font-semibold text-gray-600 uppercase tracking-wider">
-                    Nominal
-                  </th>
-                  <th className="px-5 py-3 text-right text-xs font-semibold text-gray-600 uppercase tracking-wider">
-                    Dibayar
-                  </th>
-                  <th className="px-5 py-3 text-right text-xs font-semibold text-gray-600 uppercase tracking-wider">
-                    Sisa
-                  </th>
-                  <th className="px-5 py-3 text-center text-xs font-semibold text-gray-600 uppercase tracking-wider">
-                    Status
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {tagihanList.map((tagihan) => {
-                  const sisa = tagihan.nominal - tagihan.totalDibayar;
-                  return (
-                    <tr
-                      key={tagihan.id}
-                      className={`
-                        border-b border-gray-50 last:border-0
-                        hover:bg-gray-50/50 transition-colors
-                        ${getTagihanBorderColor(tagihan.status)}
-                      `}
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[700px]">
+            <thead>
+              <tr className="border-b border-gray-100 bg-gray-50/80">
+                <th className="px-5 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                  Jenis
+                </th>
+                <th className="px-5 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                  Label
+                </th>
+                <th className="px-5 py-3 text-right text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                  Nominal
+                </th>
+                <th className="px-5 py-3 text-right text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                  Dibayar
+                </th>
+                <th className="px-5 py-3 text-right text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                  Sisa
+                </th>
+                <th className="px-5 py-3 text-center text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                  Status
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {categorizedTagihans.map(({ category, items }) => (
+                <React.Fragment key={category}>
+                  {/* Separator / Category Header */}
+                  <tr className="bg-gray-50/70 border-y border-gray-100">
+                    <td
+                      colSpan={6}
+                      className="px-5 py-2 text-xs font-bold text-[#1e3a5f] bg-[#1e3a5f]/5 uppercase tracking-wider"
                     >
-                      <td className="px-5 py-3.5 text-sm font-medium text-gray-900 whitespace-nowrap">
-                        {tagihan.jenisPembayaran}
-                      </td>
-                      <td className="px-5 py-3.5 text-sm text-gray-600">
-                        {tagihan.label}
-                      </td>
-                      <td className="px-5 py-3.5 text-sm text-gray-900 text-right font-mono whitespace-nowrap">
-                        {formatRupiah(tagihan.nominal)}
-                      </td>
-                      <td className="px-5 py-3.5 text-sm text-green-700 text-right font-mono whitespace-nowrap">
-                        {formatRupiah(tagihan.totalDibayar)}
-                      </td>
-                      <td className="px-5 py-3.5 text-sm text-red-700 text-right font-mono whitespace-nowrap">
-                        {formatRupiah(sisa)}
-                      </td>
-                      <td className="px-5 py-3.5 text-center">
-                        <StatusBadge
-                          status={tagihan.status}
-                          cicilanKe={tagihan.cicilanKe}
-                          maxCicilan={tagihan.maxCicilan}
-                        />
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
+                      {category}
+                    </td>
+                  </tr>
+                  {items.map((tagihan) => {
+                    const sisa = tagihan.nominal - tagihan.totalDibayar;
+                    const isBelumRilis = tagihan.status === 'belum_rilis';
+                    return (
+                      <tr
+                        key={tagihan.id}
+                        className={`
+                          border-b border-gray-50 last:border-0
+                          hover:bg-gray-50/50 transition-colors
+                          ${isBelumRilis ? 'opacity-50' : getTagihanBorderColor(tagihan.status)}
+                        `}
+                      >
+                        <td className="px-5 py-3.5 text-sm font-semibold text-gray-700 whitespace-nowrap">
+                          {tagihan.jenisPembayaran}
+                        </td>
+                        <td className="px-5 py-3.5 text-sm text-gray-600">
+                          {tagihan.label}
+                        </td>
+                        <td className="px-5 py-3.5 text-sm text-gray-950 text-right font-mono whitespace-nowrap">
+                          {tagihan.nominal > 0 ? formatRupiah(tagihan.nominal) : '—'}
+                        </td>
+                        <td className="px-5 py-3.5 text-sm text-green-700 text-right font-mono whitespace-nowrap">
+                          {isBelumRilis ? '—' : formatRupiah(tagihan.totalDibayar)}
+                        </td>
+                        <td className="px-5 py-3.5 text-sm text-red-700 text-right font-mono whitespace-nowrap">
+                          {isBelumRilis ? '—' : formatRupiah(sisa)}
+                        </td>
+                        <td className="px-5 py-3.5 text-center">
+                          <StatusBadge
+                            status={tagihan.status}
+                            cicilanKe={tagihan.cicilanKe}
+                            maxCicilan={tagihan.maxCicilan}
+                          />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </React.Fragment>
+              ))}
+              {categorizedTagihans.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="px-5 py-10 text-center text-sm text-muted">
+                    Belum ada tagihan. Generate tagihan melalui Setting Tagihan.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       {/* ================================================================ */}

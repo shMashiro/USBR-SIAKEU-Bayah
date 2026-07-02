@@ -17,6 +17,7 @@ import {
   ChevronLeft,
   Menu,
   Landmark,
+  Settings2,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
@@ -53,8 +54,8 @@ const NAV_SECTIONS: NavSection[] = [
   {
     title: 'Pengaturan',
     items: [
-      { label: 'Angkatan', href: '/pengaturan/angkatan', icon: GraduationCap },
       { label: 'Semester', href: '/pengaturan/semester', icon: Calendar },
+      { label: 'Setting Tagihan', href: '/pengaturan/setting-tagihan', icon: Settings2 },
       { label: 'Profil', href: '/pengaturan/profil', icon: UserCircle },
     ],
   },

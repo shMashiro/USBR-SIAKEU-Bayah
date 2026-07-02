@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useMemo } from 'react';
+import Link from 'next/link';
 import { useAuth } from '@/lib/hooks/useAuth';
 import StatusBadge from '@/components/ui/StatusBadge';
 import { SkeletonCard, SkeletonTable } from '@/components/ui/LoadingSkeleton';
@@ -20,6 +21,7 @@ import {
   CheckCircle,
   Search,
   FileSpreadsheet,
+  Eye,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import ExcelJS from 'exceljs';
@@ -452,6 +454,9 @@ export default function TunggakanPage() {
                   <th className="text-center text-xs font-semibold text-[#6b7280] uppercase tracking-wider px-5 py-3">
                     Status
                   </th>
+                  <th className="text-center text-xs font-semibold text-[#6b7280] uppercase tracking-wider px-5 py-3 w-24">
+                    Aksi
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
@@ -497,6 +502,15 @@ export default function TunggakanPage() {
                       </td>
                       <td className="px-5 py-3.5 text-center">
                         <StatusBadge status={item.tagihan.status} />
+                      </td>
+                      <td className="px-5 py-3.5 text-center">
+                        <Link
+                          href={`/mahasiswa/${item.mahasiswa.id}`}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-gray-600 border border-gray-200 rounded-lg hover:bg-gray-50 hover:text-gray-900 transition-colors"
+                        >
+                          <Eye size={13} className="shrink-0" />
+                          Detail
+                        </Link>
                       </td>
                     </tr>
                   );

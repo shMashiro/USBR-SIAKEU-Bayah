@@ -16,6 +16,7 @@ import { db } from '@/lib/firebase/client';
 import type { Semester, SemesterFormData } from '@/types';
 import { generateSemesterId, formatSemesterLabel } from '@/lib/utils/semester';
 import { Timestamp } from 'firebase/firestore';
+import { activateTagihanForSemester } from './billing';
 
 const COLLECTION = 'semester';
 
@@ -84,6 +85,13 @@ export async function setActiveSemester(id: string): Promise<void> {
   });
   batch.update(doc(db, COLLECTION, id), { isActive: true });
   await batch.commit();
+
+  // Transition all belum_rilis tagihans for this semester to belum_bayar
+  try {
+    await activateTagihanForSemester(id);
+  } catch (err) {
+    console.error('Failed to activate tagihan for semester:', err);
+  }
 }
 
 export async function deleteSemester(id: string): Promise<void> {

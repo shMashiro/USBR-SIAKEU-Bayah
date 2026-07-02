@@ -46,7 +46,7 @@ export const PaymentTypeLabels: Record<PaymentType, string> = {
 export type AdminStatus = 'waiting' | 'active' | 'inactive';
 export type SemesterTipe = 'ganjil' | 'genap';
 export type StatusMahasiswa = 'aktif' | 'cuti' | 'lulus' | 'keluar' | 'pindahan';
-export type TagihanStatus = 'belum_bayar' | 'cicilan' | 'lunas';
+export type TagihanStatus = 'belum_rilis' | 'belum_bayar' | 'cicilan' | 'lunas';
 export type PembayaranStatus = 'aktif' | 'dibatalkan';
 export type BackupType = 'manual' | 'otomatis';
 export type BackupStatus = 'berhasil' | 'gagal';
@@ -135,11 +135,12 @@ export interface Tagihan {
   label: string;                   // human-readable e.g. "SPP 2025/2026 Ganjil"
   nominal: number;                 // total required
   sksJumlah: number | null;        // only for SPP & SMP
-  status: TagihanStatus;
+  status: TagihanStatus;           // 'belum_rilis' | 'belum_bayar' | 'cicilan' | 'lunas'
   totalDibayar: number;            // running total paid
   cicilanKe: number;               // current installment count (for SPP)
   maxCicilan: number;              // max installments (SPP=5, others=1)
   jenisBiayaId?: string | null;    // ref to jenis_biaya
+  semesterKe?: number | null;      // relative semester number (1-8), null for one-time fees
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }

@@ -55,3 +55,25 @@ export function generateTahunAjarList(
   }
   return list;
 }
+
+/**
+ * Calculates a student's semester number (1 to 8) based on entry year (angkatanId) and current semester ID.
+ */
+export function getStudentSemesterNumber(
+  semesterId: string,
+  angkatanId: string
+): number | null {
+  const parsedSem = parseSemesterId(semesterId);
+  if (!parsedSem) return null;
+
+  const entryYear = parseInt(angkatanId, 10);
+  if (isNaN(entryYear)) return null;
+
+  const startYear = parseInt(parsedSem.tahunAjar.split('/')[0], 10);
+  if (isNaN(startYear)) return null;
+
+  const diff = startYear - entryYear;
+  const multiplier = diff * 2;
+  const offset = parsedSem.tipe === 'ganjil' ? 1 : 2;
+  return multiplier + offset;
+}
