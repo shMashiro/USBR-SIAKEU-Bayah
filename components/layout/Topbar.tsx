@@ -117,16 +117,16 @@ function AvatarDropdown() {
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [open]);
 
-  const initials = user?.displayName
-    ? user.displayName
+  const initials = user?.user_metadata?.full_name
+    ? user.user_metadata.full_name
         .split(' ')
-        .map((w) => w[0])
+        .map((w: any) => w[0])
         .join('')
         .slice(0, 2)
         .toUpperCase()
     : 'AD';
 
-  const avatarUrl = adminData?.photoURL ?? user?.photoURL ?? null;
+  const avatarUrl = adminData?.photoURL ?? user?.user_metadata?.avatar_url ?? null;
 
   return (
     <div ref={containerRef} className="relative">
@@ -143,7 +143,7 @@ function AvatarDropdown() {
         {avatarUrl ? (
           <img
             src={avatarUrl}
-            alt={user?.displayName ?? 'Avatar'}
+            alt={user?.user_metadata?.full_name ?? 'Avatar'}
             className="h-8 w-8 rounded-full object-cover"
             referrerPolicy="no-referrer"
           />
@@ -153,7 +153,7 @@ function AvatarDropdown() {
           </div>
         )}
         <span className="hidden md:block text-sm font-medium text-gray-700 truncate max-w-[120px]">
-          {user?.displayName ?? 'Admin'}
+          {user?.user_metadata?.full_name ?? 'Admin'}
         </span>
       </button>
 
@@ -162,7 +162,7 @@ function AvatarDropdown() {
         <div
           className="
             absolute right-0 top-full mt-2 w-64 rounded-xl bg-white
-            shadow-lg ring-1 ring-black/5 animate-scale-in z-50
+            shadow-lg ring-1 ring-black/5 z-50
           "
           role="menu"
           aria-label="Menu profil"
@@ -170,7 +170,7 @@ function AvatarDropdown() {
           {/* User info */}
           <div className="border-b border-gray-100 px-4 py-3">
             <p className="text-sm font-semibold text-gray-900 truncate">
-              {user?.displayName ?? 'Admin'}
+              {user?.user_metadata?.full_name ?? 'Admin'}
             </p>
             <p className="text-xs text-muted truncate">
               {user?.email ?? '-'}

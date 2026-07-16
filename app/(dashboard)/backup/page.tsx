@@ -28,7 +28,7 @@ import {
   detectDuplicates,
   type BackupHistoryItem,
   type DuplicateItem,
-} from '@/lib/firebase/services/backup';
+} from '@/lib/supabase/services/backup';
 
 export default function BackupPage() {
   const { user, adminData, loading: authLoading } = useAuth();
@@ -171,7 +171,7 @@ export default function BackupPage() {
       setConfirmOpen(false);
       toast.loading('Sedang memulihkan data sistem...', { id: 'restore' });
       
-      await restoreFromBackup(selectedJsonData, user?.uid, resolutions);
+      await restoreFromBackup(selectedJsonData, user?.id, resolutions);
       
       toast.success('Data sistem berhasil dipulihkan! Halaman akan dimuat ulang.', { id: 'restore' });
       setTimeout(() => {

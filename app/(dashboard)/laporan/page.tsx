@@ -6,7 +6,7 @@ import StatusBadge from '@/components/ui/StatusBadge';
 import { SkeletonCard, SkeletonTable } from '@/components/ui/LoadingSkeleton';
 import { formatRupiah } from '@/lib/utils/currency';
 import { safeToDate } from '@/lib/utils/date';
-import { getPembayaranList } from '@/lib/firebase/services/pembayaran';
+import { getPembayaranList } from '@/lib/supabase/services/pembayaran';
 import { format } from 'date-fns';
 import { id as idLocale } from 'date-fns/locale';
 import { toast } from 'sonner';

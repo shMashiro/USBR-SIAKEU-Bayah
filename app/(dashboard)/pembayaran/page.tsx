@@ -12,7 +12,7 @@ import StatusBadge from '@/components/ui/StatusBadge';
 import { SkeletonTable } from '@/components/ui/LoadingSkeleton';
 import { formatRupiah } from '@/lib/utils/currency';
 import { safeToDate } from '@/lib/utils/date';
-import { getPembayaranList } from '@/lib/firebase/services/pembayaran';
+import { getPembayaranList } from '@/lib/supabase/services/pembayaran';
 import type { Pembayaran } from '@/types';
 
 export default function PembayaranPage() {

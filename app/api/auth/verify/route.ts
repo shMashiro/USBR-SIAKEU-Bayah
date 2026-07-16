@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { adminAuth } from '@/lib/firebase/admin';
+import { createClient } from '@/lib/supabase/server';
 
 export async function POST(request: NextRequest) {
   try {
@@ -13,12 +13,17 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const decodedToken = await adminAuth.verifyIdToken(token);
+    const supabase = await createClient();
+    const { data: { user }, error } = await supabase.auth.getUser(token);
+
+    if (error || !user) {
+      throw error || new Error('User tidak ditemukan');
+    }
 
     return NextResponse.json({
       valid: true,
-      uid: decodedToken.uid,
-      email: decodedToken.email || null,
+      uid: user.id,
+      email: user.email || null,
     });
   } catch (error: unknown) {
     const errorMessage =

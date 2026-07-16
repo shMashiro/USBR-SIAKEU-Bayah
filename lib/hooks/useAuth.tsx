@@ -8,18 +8,9 @@ import {
   useCallback,
   type ReactNode,
 } from 'react';
-import {
-  onAuthStateChanged,
-  signOut as firebaseSignOut,
-  type User,
-} from 'firebase/auth';
-import { doc, onSnapshot } from 'firebase/firestore';
-import { auth, db } from '@/lib/firebase/client';
+import { type User } from '@supabase/supabase-js';
+import { supabase } from '@/lib/supabase/client';
 import type { Admin } from '@/types';
-
-// ============================================================
-// Auth Context Types
-// ============================================================
 
 interface AuthContextType {
   user: User | null;
@@ -37,59 +28,107 @@ const defaultCtx: AuthContextType = {
 
 const AuthContext = createContext<AuthContextType>(defaultCtx);
 
-// ============================================================
-// Auth Provider
-// ============================================================
-
 export function AuthProvider(props: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [adminData, setAdminData] = useState<Admin | null>(null);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    const unsubscribeAuth = onAuthStateChanged(auth, (firebaseUser) => {
-      setUser(firebaseUser);
+  const fetchAdminData = useCallback(async (userId: string) => {
+    try {
+      const { data, error } = await supabase
+        .from('admins')
+        .select('*')
+        .eq('id', userId)
+        .single();
 
-      if (firebaseUser) {
-        // Set session cookie for middleware
-        firebaseUser.getIdToken().then((token) => {
-          const secure = window.location.protocol === 'https:' ? '; Secure' : '';
-          document.cookie = `__session=${token}; path=/; max-age=3600; SameSite=Lax${secure}`;
-        });
-
-        // Listen to admin document in real-time
-        const adminRef = doc(db, 'admins', firebaseUser.uid);
-        const unsubscribeAdmin = onSnapshot(
-          adminRef,
-          (snapshot) => {
-            if (snapshot.exists()) {
-              const data = snapshot.data();
-              setAdminData({ ...data, uid: snapshot.id } as Admin);
-            } else {
-              setAdminData(null);
-            }
-            setLoading(false);
-          },
-          () => {
-            setLoading(false);
-          }
-        );
-
-        return () => unsubscribeAdmin();
-      } else {
+      if (error) {
         setAdminData(null);
+      } else if (data) {
+        setAdminData({
+          uid: data.id,
+          nama: data.nama,
+          email: data.email,
+          status: data.status,
+          photoURL: data.photo_url,
+          qrCodeUrl: data.qr_code_url,
+          notifikasiSettings: data.notifikasi_settings,
+          createdAt: { seconds: new Date(data.created_at).getTime() / 1000 },
+          approvedAt: data.approved_at ? { seconds: new Date(data.approved_at).getTime() / 1000 } : null,
+        } as unknown as Admin);
+      }
+    } catch (err) {
+      console.error('Error fetching admin data:', err);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  // 1. Run auth session check and listen to auth changes ONLY ONCE on mount
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (session) {
+        setUser(session.user);
+        fetchAdminData(session.user.id);
+      } else {
         setLoading(false);
-        document.cookie = '__session=; path=/; max-age=0';
       }
     });
 
-    return () => unsubscribeAuth();
-  }, []);
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (session) {
+        setUser(session.user);
+        fetchAdminData(session.user.id);
+      } else {
+        setUser(null);
+        setAdminData(null);
+        setLoading(false);
+      }
+    });
+
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, [fetchAdminData]);
+
+  // 2. Listen to real-time admin changes ONLY when user.id changes
+  useEffect(() => {
+    if (!user?.id) return;
+
+    const channel = supabase
+      .channel(`admin-changes-${user.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'admins',
+          filter: `id=eq.${user.id}`,
+        },
+        (payload) => {
+          const data = payload.new as any;
+          setAdminData({
+            uid: data.id,
+            nama: data.nama,
+            email: data.email,
+            status: data.status,
+            photoURL: data.photo_url,
+            qrCodeUrl: data.qr_code_url,
+            notifikasiSettings: data.notifikasi_settings,
+            createdAt: { seconds: new Date(data.created_at).getTime() / 1000 },
+            approvedAt: data.approved_at ? { seconds: new Date(data.approved_at).getTime() / 1000 } : null,
+          } as unknown as Admin);
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [user?.id]);
 
   const handleSignOut = useCallback(async () => {
     try {
-      await firebaseSignOut(auth);
-      document.cookie = '__session=; path=/; max-age=0';
+      await supabase.auth.signOut();
       setUser(null);
       setAdminData(null);
       window.location.href = '/login';
@@ -111,10 +150,6 @@ export function AuthProvider(props: { children: ReactNode }) {
     </AuthContext.Provider>
   );
 }
-
-// ============================================================
-// useAuth Hook
-// ============================================================
 
 export function useAuth(): AuthContextType {
   const context = useContext(AuthContext);

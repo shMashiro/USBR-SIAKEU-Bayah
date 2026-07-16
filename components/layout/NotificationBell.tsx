@@ -5,22 +5,7 @@ import { Bell } from 'lucide-react';
 import { useAuth } from '@/lib/hooks/useAuth';
 import { safeToDate } from '@/lib/utils/date';
 import { useRouter } from 'next/navigation';
-import { db } from '@/lib/firebase/client';
-import {
-  collection,
-  query,
-  where,
-  orderBy,
-  limit,
-  onSnapshot,
-  doc,
-  updateDoc,
-  writeBatch,
-} from 'firebase/firestore';
-
-/* ------------------------------------------------------------------ */
-/*  Types                                                             */
-/* ------------------------------------------------------------------ */
+import { supabase } from '@/lib/supabase/client';
 
 export interface Notification {
   id: string;
@@ -30,10 +15,6 @@ export interface Notification {
   read: boolean;
   href?: string;
 }
-
-/* ------------------------------------------------------------------ */
-/*  NotificationBell                                                  */
-/* ------------------------------------------------------------------ */
 
 export default function NotificationBell() {
   const { user } = useAuth();
@@ -45,50 +26,69 @@ export default function NotificationBell() {
   useEffect(() => {
     if (!user) return;
 
-    const q = query(
-      collection(db, 'notifikasi'),
-      where('adminId', 'in', [user.uid, 'all']),
-      limit(30)
-    );
+    const fetchNotifications = async () => {
+      const { data, error } = await supabase
+        .from('notifikasi')
+        .select('*')
+        .or(`admin_id.eq.${user.id},admin_id.eq.all`)
+        .limit(30);
 
-    const unsubscribe = onSnapshot(
-      q,
-      (snapshot) => {
-        const list = snapshot.docs.map((d) => {
-          const data = d.data();
-          return {
-            id: d.id,
-            title: data.judul,
-            message: data.pesan,
-            timestamp: safeToDate(data.createdAt) || new Date(),
-            read: data.isRead || false,
-            href: data.href || undefined,
-          };
-        });
-        // Sort by timestamp descending client-side to avoid index requirement
-        list.sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime());
-        setNotifications(list.slice(0, 20));
-      },
-      (error) => {
-        console.error('Error listening to notifications:', error);
+      if (error) {
+        console.error('Error fetching notifications:', error);
+        return;
       }
-    );
 
-    return () => unsubscribe();
-  }, [user]);
+      const list = data.map((d: any) => ({
+        id: d.id,
+        title: d.judul,
+        message: d.pesan,
+        timestamp: safeToDate(d.created_at) || new Date(),
+        read: d.is_read || false,
+        href: d.related_id || undefined,
+      }));
+
+      list.sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime());
+      setNotifications(list.slice(0, 20));
+    };
+
+    fetchNotifications();
+
+    // Subscribe to changes
+    const channel = supabase
+      .channel('notifikasi-changes')
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'notifikasi',
+        },
+        () => {
+          fetchNotifications();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [user?.id]);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
   const handleMarkAllRead = async () => {
     if (!user || notifications.length === 0) return;
     try {
-      const batch = writeBatch(db);
-      notifications.forEach((n) => {
-        if (!n.read) {
-          batch.update(doc(db, 'notifikasi', n.id), { isRead: true });
-        }
-      });
-      await batch.commit();
+      const unreadIds = notifications.filter((n) => !n.read).map((n) => n.id);
+      if (unreadIds.length === 0) return;
+
+      const { error } = await supabase
+        .from('notifikasi')
+        .update({ is_read: true })
+        .in('id', unreadIds);
+
+      if (error) throw error;
+      setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
     } catch (err) {
       console.error('Failed to mark all as read:', err);
     }
@@ -98,7 +98,15 @@ export default function NotificationBell() {
     setOpen(false);
     if (!notif.read) {
       try {
-        await updateDoc(doc(db, 'notifikasi', notif.id), { isRead: true });
+        const { error } = await supabase
+          .from('notifikasi')
+          .update({ is_read: true })
+          .eq('id', notif.id);
+
+        if (error) throw error;
+        setNotifications((prev) =>
+          prev.map((n) => (n.id === notif.id ? { ...n, read: true } : n))
+        );
       } catch (err) {
         console.error('Failed to mark notification as read:', err);
       }
@@ -108,7 +116,6 @@ export default function NotificationBell() {
     }
   };
 
-  /* Close on outside click */
   useEffect(() => {
     function handleClick(e: MouseEvent) {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
@@ -119,7 +126,6 @@ export default function NotificationBell() {
     return () => document.removeEventListener('mousedown', handleClick);
   }, [open]);
 
-  /* Close on Escape */
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') setOpen(false);
@@ -130,7 +136,6 @@ export default function NotificationBell() {
 
   return (
     <div ref={containerRef} className="relative">
-      {/* Bell button */}
       <button
         onClick={() => setOpen((p) => !p)}
         className="
@@ -144,7 +149,6 @@ export default function NotificationBell() {
       >
         <Bell size={20} />
 
-        {/* Badge */}
         {unreadCount > 0 && (
           <span
             className="
@@ -159,17 +163,15 @@ export default function NotificationBell() {
         )}
       </button>
 
-      {/* Dropdown */}
       {open && (
         <div
           className="
             absolute right-0 top-full mt-2 w-80 rounded-xl bg-white
-            shadow-lg ring-1 ring-black/5 animate-scale-in z-50
+            shadow-lg ring-1 ring-black/5 z-50
           "
           role="menu"
           aria-label="Panel notifikasi"
         >
-          {/* Header */}
           <div className="flex items-center justify-between border-b border-gray-100 px-4 py-3">
             <h3 className="text-sm font-semibold text-gray-900">Notifikasi</h3>
             <button
@@ -182,7 +184,6 @@ export default function NotificationBell() {
             </button>
           </div>
 
-          {/* Body */}
           <div className="max-h-80 overflow-y-auto">
             {notifications.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-10 text-center">
@@ -209,7 +210,6 @@ export default function NotificationBell() {
                       }
                     }}
                   >
-                    {/* Unread dot */}
                     <div className="mt-1.5 shrink-0">
                       {!notif.read && (
                         <span className="block h-2 w-2 rounded-full bg-secondary" />

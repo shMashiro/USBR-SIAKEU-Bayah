@@ -25,7 +25,7 @@ import {
   updateSemester,
   setActiveSemester,
   deleteSemester,
-} from '@/lib/firebase/services/semester';
+} from '@/lib/supabase/services/semester';
 import { generateTahunAjarList } from '@/lib/utils/semester';
 import type { Semester, SemesterFormData, SemesterTipe } from '@/types';
 

@@ -83,10 +83,10 @@ export default function WaitingPage() {
         <div className="px-8 py-8">
           {/* Info Pengguna */}
           <div className="mb-6 flex items-center gap-4 rounded-xl border border-white/10 bg-white/5 p-4">
-            {user.photoURL ? (
+            {user.user_metadata?.avatar_url ? (
               <img
-                src={user.photoURL}
-                alt={user.displayName || 'Foto profil'}
+                src={user.user_metadata.avatar_url}
+                alt={user.user_metadata.full_name || 'Foto profil'}
                 width={48}
                 height={48}
                 className="rounded-full ring-2 ring-amber-400/50"
@@ -101,7 +101,7 @@ export default function WaitingPage() {
             )}
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-semibold text-white">
-                {user.displayName || 'Pengguna'}
+                {user.user_metadata?.full_name || 'Pengguna'}
               </p>
               <p className="truncate text-xs text-gray-400">{user.email}</p>
             </div>

@@ -24,7 +24,7 @@ import {
   deactivateAdmin,
   reactivateAdmin,
   updateAdminProfile,
-} from '@/lib/firebase/services/admin';
+} from '@/lib/supabase/services/admin';
 import type { Admin } from '@/types';
 
 /**
@@ -306,7 +306,7 @@ function EditProfilCard() {
         updateData.photoURL = photoURL;
       }
 
-      await updateAdminProfile(user.uid, updateData);
+      await updateAdminProfile(user.id, updateData);
       toast.success('Profil berhasil diperbarui');
 
       // Cleanup preview
@@ -321,7 +321,7 @@ function EditProfilCard() {
     }
   };
 
-  const currentPhotoURL = previewUrl || adminData?.photoURL || user?.photoURL || null;
+  const currentPhotoURL = previewUrl || adminData?.photoURL || user?.user_metadata?.avatar_url || null;
 
   return (
     <div className="rounded-xl bg-white shadow-sm ring-1 ring-gray-100 p-6">
@@ -527,7 +527,7 @@ export default function ProfilPage() {
               <div className="h-20 w-20 rounded-full bg-white/20 animate-pulse" />
             ) : (
               <AdminAvatar
-                photoURL={adminData?.photoURL ?? user?.photoURL}
+                photoURL={adminData?.photoURL ?? user?.user_metadata?.avatar_url}
                 name={adminData?.nama || 'Admin'}
                 size="lg"
               />
@@ -617,7 +617,7 @@ export default function ProfilPage() {
               <AdminCard
                 key={admin.uid}
                 admin={admin}
-                isSelf={user?.uid === admin.uid}
+                isSelf={user?.id === admin.uid}
                 actionLoading={actionLoading}
                 onApprove={handleApprove}
                 onDeactivate={(a) => setDeactivateTarget(a)}

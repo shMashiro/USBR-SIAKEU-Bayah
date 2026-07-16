@@ -16,8 +16,8 @@ import {
   CheckCircle,
 } from 'lucide-react';
 import { useAuth } from '@/lib/hooks/useAuth';
-import { getMahasiswaList } from '@/lib/firebase/services/mahasiswa';
-import { getAngkatanList } from '@/lib/firebase/services/angkatan';
+import { getMahasiswaList } from '@/lib/supabase/services/mahasiswa';
+import { getAngkatanList } from '@/lib/supabase/services/angkatan';
 import StatusBadge from '@/components/ui/StatusBadge';
 import { SkeletonTable } from '@/components/ui/LoadingSkeleton';
 import { toast } from 'sonner';
@@ -221,7 +221,7 @@ export default function MahasiswaListPage() {
       setImporting(true);
       toast.loading('Sedang mengimpor data mahasiswa...', { id: 'import-mhs' });
 
-      const { createMahasiswa } = await import('@/lib/firebase/services/mahasiswa');
+      const { createMahasiswa } = await import('@/lib/supabase/services/mahasiswa');
       
       for (const mhs of parsedData) {
         await createMahasiswa(mhs);

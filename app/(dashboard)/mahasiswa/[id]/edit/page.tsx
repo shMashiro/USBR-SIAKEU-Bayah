@@ -17,8 +17,8 @@ import {
   updateMahasiswa,
   getMahasiswaByNIM,
   getMahasiswaList,
-} from '@/lib/firebase/services/mahasiswa';
-import { getAngkatanList } from '@/lib/firebase/services/angkatan';
+} from '@/lib/supabase/services/mahasiswa';
+import { getAngkatanList } from '@/lib/supabase/services/angkatan';
 import { SkeletonCard } from '@/components/ui/LoadingSkeleton';
 import type { MahasiswaFormData, StatusMahasiswa, Angkatan, Mahasiswa } from '@/types';
 

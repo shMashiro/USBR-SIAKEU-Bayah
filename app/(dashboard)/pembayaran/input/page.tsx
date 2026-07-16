@@ -23,9 +23,9 @@ import { toast } from 'sonner';
 import { useAuth } from '@/lib/hooks/useAuth';
 import { SkeletonCard } from '@/components/ui/LoadingSkeleton';
 import { formatRupiah } from '@/lib/utils/currency';
-import { getMahasiswaList } from '@/lib/firebase/services/mahasiswa';
-import { getUnpaidTagihan, createPembayaran } from '@/lib/firebase/services/pembayaran';
-import { getActiveSemester, getSemesterList } from '@/lib/firebase/services/semester';
+import { getMahasiswaList } from '@/lib/supabase/services/mahasiswa';
+import { getUnpaidTagihan, createPembayaran } from '@/lib/supabase/services/pembayaran';
+import { getActiveSemester, getSemesterList } from '@/lib/supabase/services/semester';
 import { filterVisibleTagihan } from '@/lib/utils/tagihan';
 import type { Mahasiswa, Tagihan, PaymentWizardData, PaymentType } from '@/types';
 import { PaymentType as PT, PaymentTypeLabels } from '@/types';
@@ -273,7 +273,7 @@ export default function InputPembayaranPage() {
     try {
       const newId = await createPembayaran(
         wizardData,
-        { uid: user.uid, nama: adminData.nama },
+        { uid: user.id, nama: adminData.nama },
         { nama: selectedMahasiswa.nama, nim: selectedMahasiswa.nim }
       );
       toast.success('Pembayaran berhasil disimpan');

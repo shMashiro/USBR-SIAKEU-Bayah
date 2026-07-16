@@ -1,4 +1,8 @@
-import { Timestamp } from 'firebase/firestore';
+export interface Timestamp {
+  seconds: number;
+  nanoseconds?: number;
+  toDate?: () => Date;
+}
 
 // ============================================================
 // Payment Type Enum
@@ -45,7 +49,7 @@ export const PaymentTypeLabels: Record<PaymentType, string> = {
 
 export type AdminStatus = 'waiting' | 'active' | 'inactive';
 export type SemesterTipe = 'ganjil' | 'genap';
-export type StatusMahasiswa = 'aktif' | 'cuti' | 'lulus' | 'keluar' | 'pindahan';
+export type StatusMahasiswa = 'aktif' | 'cuti' | 'lulus' | 'keluar' | 'pindahan' | 'tambah_semester';
 export type TagihanStatus = 'belum_bayar' | 'cicilan' | 'lunas';
 export type PembayaranStatus = 'aktif' | 'dibatalkan';
 export type BackupType = 'manual' | 'otomatis';

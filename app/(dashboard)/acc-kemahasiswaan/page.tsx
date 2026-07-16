@@ -10,7 +10,7 @@ import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import {
   getAccKemahasiswaanList,
   approveAccKemahasiswaan,
-} from '@/lib/firebase/services/accKemahasiswaan';
+} from '@/lib/supabase/services/accKemahasiswaan';
 import type { AccKemahasiswaan, AccKemahasiswaanStatus } from '@/types';
 
 /* ------------------------------------------------------------------ */
@@ -77,7 +77,7 @@ export default function AccKemahasiswaanPage() {
     if (!approveTarget || !user) return;
     setApproveLoading(true);
     try {
-      await approveAccKemahasiswaan(approveTarget.id, user.uid);
+      await approveAccKemahasiswaan(approveTarget.id, user.id);
       toast.success(
         `ACC untuk ${approveTarget.mahasiswaNama} berhasil disetujui`
       );

@@ -21,8 +21,8 @@ import {
   createAngkatan,
   updateAngkatan,
   deleteAngkatan,
-} from '@/lib/firebase/services/angkatan';
-import { getMahasiswaList } from '@/lib/firebase/services/mahasiswa';
+} from '@/lib/supabase/services/angkatan';
+import { getMahasiswaList } from '@/lib/supabase/services/mahasiswa';
 import type { Angkatan, AngkatanFormData, BiayaAngkatan, Mahasiswa } from '@/types';
 
 /* ------------------------------------------------------------------ */

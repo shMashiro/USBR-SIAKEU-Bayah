@@ -21,7 +21,7 @@ import { SkeletonText } from '@/components/ui/LoadingSkeleton';
 import StatusBadge from '@/components/ui/StatusBadge';
 import { formatRupiah, formatRupiahShort } from '@/lib/utils/currency';
 import { safeToDate } from '@/lib/utils/date';
-import { getDashboardStats, updateDashboardStats, type DashboardStats } from '@/lib/firebase/services/dashboard';
+import { getDashboardStats, updateDashboardStats, type DashboardStats } from '@/lib/supabase/services/dashboard';
 
 // Recharts components
 import {

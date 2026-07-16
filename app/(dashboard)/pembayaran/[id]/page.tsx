@@ -27,7 +27,7 @@ import { safeToDate } from '@/lib/utils/date';
 import {
   getPembayaranById,
   cancelPembayaran,
-} from '@/lib/firebase/services/pembayaran';
+} from '@/lib/supabase/services/pembayaran';
 import type { Pembayaran } from '@/types';
 
 const PrintReceiptButton = dynamic(
@@ -82,7 +82,7 @@ export default function PembayaranDetailPage({
 
     try {
       setCancelling(true);
-      await cancelPembayaran(id, alasan.trim(), user.uid);
+      await cancelPembayaran(id, alasan.trim(), user.id);
       toast.success('Pembayaran berhasil dibatalkan');
       setCancelDialogOpen(false);
       setAlasan('');
